@@ -1,0 +1,23 @@
+{
+  "name": "@knock/shared",
+  "version": "0.1.0",
+  "private": true,
+  "main": "./src/index.ts",
+  "types": "./src/index.ts",
+  "scripts": {
+    "lint": "tsc --noEmit",
+    "clean": "rm -rf .turbo node_modules"
+  },
+  "dependencies": {
+    "react": "^19.2.7",
+    "leaflet": "^1.9.4",
+    "leaflet-draw": "^1.0.4",
+    "react-leaflet": "^5.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.17",
+    "@types/leaflet": "^1.9.0",
+    "@types/leaflet-draw": "^1.0.0",
+    "typescript": "^5.9.0"
+  }
+}

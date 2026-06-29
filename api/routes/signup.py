@@ -88,14 +88,14 @@ async def signup_tier2(
     age_bracket: str,
     income_tier: int,
     family_status: str,
-    preferred_categories: list[str] = [
-        "food", "outdoors", "arts", "music",
-    ],
+    preferred_categories: list[str] | None = None,
     price_tier: int = 2,
     adventure_level: int = 3,
     max_range_miles: int = 10,
     has_kids: bool = False,
 ):
+    if preferred_categories is None:
+        preferred_categories = ["food", "outdoors", "arts", "music"]
     """Tier 2: full quiz — user controls everything."""
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email required")
@@ -137,14 +137,14 @@ async def signup_tier3(
     age_bracket: str = "",
     income_tier: int = 0,
     family_status: str = "",
-    preferred_categories: list[str] = [
-        "food", "outdoors", "arts", "music",
-    ],
+    preferred_categories: list[str] | None = None,
     price_tier: int = 2,
     adventure_level: int = 3,
     max_range_miles: int = 10,
     has_kids: bool = False,
 ):
+    if preferred_categories is None:
+        preferred_categories = ["food", "outdoors", "arts", "music"]
     """Tier 3: census enrichment + user quiz overrides where provided."""
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email required")

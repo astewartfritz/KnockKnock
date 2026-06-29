@@ -28,3 +28,10 @@ venv/
 
 # Logs
 *.log
+
+# Frontend (Node/Next.js)
+node_modules/
+.next/
+.turbo/
+out/
+*.tsbuildinfo

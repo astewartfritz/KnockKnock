@@ -26,29 +26,31 @@ async def create_event(
     price_tier: int = 2,
     location_name: str = "",
     address: str = "",
-    geo_fence_points: list[list[float]] = [],
+    geo_fence_points: list[list[float]] | None = None,
     time_start: str = "",
     time_end: str = "",
     repeat: str = "none",
-    target_age_brackets: list[str] = [],
-    target_income_tiers: list[int] = [],
-    target_family_statuses: list[str] = [],
-    target_interests: list[str] = [],
-    tags: list[str] = [],
+    target_age_brackets: list[str] | None = None,
+    target_income_tiers: list[int] | None = None,
+    target_family_statuses: list[str] | None = None,
+    target_interests: list[str] | None = None,
+    tags: list[str] | None = None,
     image_url: str = "",
     website: str = "",
 ):
     if not name.strip():
         raise HTTPException(status_code=400, detail="Event name required")
-    if not geo_fence_points or len(geo_fence_points) < 3:
+
+    fence_points = geo_fence_points or []
+    if len(fence_points) < 3:
         raise HTTPException(status_code=400, detail="Geo-fence needs at least 3 points")
 
-    geo_fence = GeoFence(points=[(p[0], p[1]) for p in geo_fence_points])
+    geo_fence = GeoFence(points=[(p[0], p[1]) for p in fence_points])
     demographic_tag = DemographicTag(
-        age_brackets=target_age_brackets,
-        income_tiers=target_income_tiers,
-        family_statuses=target_family_statuses,
-        interests=target_interests,
+        age_brackets=target_age_brackets or [],
+        income_tiers=target_income_tiers or [],
+        family_statuses=target_family_statuses or [],
+        interests=target_interests or [],
     )
 
     event = Event(
@@ -64,7 +66,7 @@ async def create_event(
         time_end=time_end,
         repeat=repeat,
         target_demographics=demographic_tag,
-        tags=tags,
+        tags=tags or [],
         image_url=image_url,
         website=website,
     )
