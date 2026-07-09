@@ -169,7 +169,9 @@ def create_app(data_dir: str = "data") -> FastAPI:
     @app.post("/api/admin/seed")
     async def seed_data(body: SeedRequest):
         import random
-        from knock_knock.core.model import UserProfile, UserPreferences, SignupTier
+        from knock_knock.core.model import (
+            UserProfile, UserPreferences, SignupTier, Event, GeoFence, DemographicTag,
+        )
 
         CATEGORIES = ["food", "outdoors", "arts", "music", "sports", "shopping", "nightlife", "family", "education", "wellness"]
         AGE_BRACKETS = ["18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
@@ -178,10 +180,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
         created_users = 0
         for i in range(body.user_count):
             prefs = UserPreferences(
-                age_bracket=random.choice(AGE_BRACKETS),
-                income_tier=random.randint(1, 5),
-                family_status=random.choice(FAMILY_STATUSES),
-                preferred_categories=random.sample(CATEGORIES, random.randint(3, 6)),
+                categories=random.sample(CATEGORIES, random.randint(3, 6)),
                 price_tier=random.randint(1, 4),
                 adventure_level=random.randint(1, 5),
                 max_range_miles=random.randint(3, 20),
@@ -191,28 +190,41 @@ def create_app(data_dir: str = "data") -> FastAPI:
                 id=f"seed_user_{i}",
                 email=f"seed{i}@knock.test",
                 zip_code=random.choice(["90210", "10001", "60614", "94102", "98101"]),
-                tier=SignupTier.TIER2,
+                signup_tier=SignupTier.TIER_2,
+                age_bracket=random.choice(AGE_BRACKETS),
+                income_tier=random.randint(1, 5),
+                family_status=random.choice(FAMILY_STATUSES),
                 preferences=prefs,
                 serendipity_slider=round(random.uniform(0.1, 0.9), 2),
-                created_at=datetime.now(timezone.utc),
             )
-            user_store.put(profile)
+            user_store.save(profile)
             created_users += 1
 
         created_events = 0
         event_names = ["Joe's Pizza", "Sunday Jazz", "Farmers Market", "Hiking Trail", "Art Gallery", "Yoga in Park",
                        "Taco Stand", "Comedy Club", "Wine Tasting", "Book Reading", "Run Club", "Sushi Spot"]
         for name in event_names[:body.event_count]:
-            ev = event_store.create_event(
+            lat = 34.05 + random.uniform(-0.05, 0.05)
+            lng = -118.25 + random.uniform(-0.05, 0.05)
+            fence = GeoFence(points=[
+                (lat - 0.002, lng - 0.002),
+                (lat - 0.002, lng + 0.002),
+                (lat + 0.002, lng + 0.002),
+                (lat + 0.002, lng - 0.002),
+            ])
+            ev = Event(
+                owner_id="seed_owner",
                 name=name,
                 description=f"A great {name.lower()} experience near you.",
                 category=random.choice(CATEGORIES),
-                venue=f"{random.randint(100, 9999)} {random.choice(['Main', 'Oak', 'Broadway', 'Market'])} St",
-                lat=34.05 + random.uniform(-0.05, 0.05),
-                lng=-118.25 + random.uniform(-0.05, 0.05),
                 price_tier=random.randint(1, 4),
+                location_name=name,
+                address=f"{random.randint(100, 9999)} {random.choice(['Main', 'Oak', 'Broadway', 'Market'])} St",
+                geo_fence=fence,
+                target_demographics=DemographicTag(),
                 tags=random.sample(["pizza", "live", "family", "date-night", "outdoor", "indoor", "free", "premium"], 3),
             )
+            event_store.save(ev)
             created_events += 1
 
         try:
