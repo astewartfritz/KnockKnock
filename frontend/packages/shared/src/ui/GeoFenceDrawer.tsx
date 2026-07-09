@@ -19,7 +19,13 @@ export function GeoFenceDrawer({ onFenceComplete, initialPoints, center }: GeoFe
     if (typeof window === "undefined" || mapInstance.current) return;
 
     const initMap = async () => {
-      const L = await import("leaflet");
+      const leafletModule: any = await import("leaflet");
+      // leaflet-draw mutates the CJS leaflet module object directly (adding
+      // L.Draw / L.Control.Draw) after the bundler's ESM-interop namespace
+      // for `import("leaflet")` is already snapshotted, so those additions
+      // never show up on the namespace object — read off .default instead,
+      // which is the actual object leaflet-draw's UMD wrapper mutates.
+      const L: any = leafletModule.default ?? leafletModule;
       await import("leaflet/dist/leaflet.css");
       await import("leaflet-draw");
       await import("leaflet-draw/dist/leaflet.draw.css");

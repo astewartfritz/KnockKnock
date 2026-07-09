@@ -77,16 +77,20 @@ knock_knock/
 ├── ingest/           # Census Bureau ACS data pipeline
 ├── trigger/          # Geo-fence evaluation, KnockScheduler
 ├── delivery/         # Push notification + knock card dispatch
-├── portal/           # HTMX event owner dashboard (in progress)
 ├── frontend/         # Next.js monorepo (Turborepo)
 │   ├── packages/
-│   │   ├── app/      # Next.js app (9 pages)
+│   │   ├── app/      # Next.js app (11 pages, incl. /portal for event owners)
 │   │   └── shared/   # Shared types, API client, UI components
 │   ├── package.json
 │   └── turbo.json
 ├── pyproject.toml
 └── README.md
 ```
+
+The event-owner dashboard lives at `/portal` in the Next.js app (not a
+separate HTMX service) — it reuses the same API client and `GeoFenceDrawer`
+component as the rest of the frontend. Visit `/portal` and pick any
+owner ID (no account needed) to create events and see their knock stats.
 
 ## Frontend Pages
 
@@ -101,6 +105,8 @@ knock_knock/
 | `/map` | Map | Full Leaflet map with colored score markers |
 | `/event/[id]` | Event Detail | Hero, match reason, description, map, save/share |
 | `/profile` | Profile | Stats, serendipity slider, preferences, delete data |
+| `/portal` | Owner Dashboard | List your events, knock/conversion stats, deactivate |
+| `/portal/new` | Create Event | Name, category, price, geo-fence drawer, tags |
 
 ## API Routes
 

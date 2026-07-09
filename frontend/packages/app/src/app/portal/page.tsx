@@ -1,0 +1,162 @@
+"use client";
+import React, { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
+import { Button, Badge, LoadingSpinner, EmptyState, listEvents, deactivateEvent } from "@knock/shared";
+import type { KnockEvent } from "@knock/shared";
+import { getOwnerId, setOwnerId, clearOwnerId } from "../../lib/ownerSession";
+
+export default function PortalPage() {
+  const [ownerId, setOwnerIdState] = useState<string | null>(null);
+  const [ownerInput, setOwnerInput] = useState("");
+  const [events, setEvents] = useState<KnockEvent[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setOwnerIdState(getOwnerId());
+  }, []);
+
+  const loadEvents = useCallback((id: string) => {
+    setLoading(true);
+    setError("");
+    listEvents(undefined, id)
+      .then((result) => setEvents(result.events))
+      .catch((err: any) => setError(err.detail || err.message || "Couldn't load your events"))
+      .finally(() => setLoading(false));
+  }, []);
+
+  useEffect(() => {
+    if (ownerId) loadEvents(ownerId);
+    else setLoading(false);
+  }, [ownerId, loadEvents]);
+
+  const handleClaim = (e: React.FormEvent) => {
+    e.preventDefault();
+    const id = ownerInput.trim();
+    if (!id) return;
+    setOwnerId(id);
+    setOwnerIdState(id);
+  };
+
+  const handleSwitch = () => {
+    clearOwnerId();
+    setOwnerIdState(null);
+    setEvents([]);
+  };
+
+  const handleDeactivate = async (eventId: string) => {
+    if (!confirm("Deactivate this event? It will stop firing knocks.")) return;
+    try {
+      await deactivateEvent(eventId);
+      setEvents((prev) => prev.map((e) => (e.id === eventId ? { ...e, is_active: false } : e)));
+    } catch (err: any) {
+      alert(err.detail || err.message || "Couldn't deactivate event");
+    }
+  };
+
+  if (!ownerId) {
+    return (
+      <div className="space-y-6 pb-8">
+        <div className="text-center space-y-2">
+          <div className="text-4xl">🏪</div>
+          <h1 className="text-2xl font-bold text-gray-900">Knock Knock for Business</h1>
+          <p className="text-gray-600">
+            Create events, draw a geo-fence, and knock on the right doors.
+          </p>
+        </div>
+
+        <form onSubmit={handleClaim} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 mb-1">Business / Owner ID</label>
+            <input
+              type="text"
+              value={ownerInput}
+              onChange={(e) => setOwnerInput(e.target.value)}
+              placeholder="e.g. joes-pizza"
+              required
+              className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-knock-500 focus:border-knock-500 outline-none"
+            />
+            <p className="text-xs text-gray-400 mt-1">
+              Pick any unique identifier — it scopes which events you manage. No account or password needed.
+            </p>
+          </div>
+          <Button variant="primary" label="Continue" onClick={handleClaim as any} size="lg" />
+        </form>
+
+        <Link href="/" className="block text-center text-sm text-gray-500 hover:text-gray-700">
+          ← Back to Knock Knock
+        </Link>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-6 pb-8">
+      <div className="flex items-center justify-between">
+        <div>
+          <h1 className="text-xl font-bold text-gray-900">Your Events</h1>
+          <p className="text-sm text-gray-500">{ownerId}</p>
+        </div>
+        <button onClick={handleSwitch} className="text-sm text-gray-500 hover:text-gray-700">
+          Switch
+        </button>
+      </div>
+
+      <Link href="/portal/new">
+        <Button variant="primary" label="+ New Event" size="lg" />
+      </Link>
+
+      {error && <div className="p-3 bg-red-50 text-red-700 rounded-xl text-sm">{error}</div>}
+
+      {loading ? (
+        <LoadingSpinner label="Loading your events..." />
+      ) : events.length === 0 ? (
+        <EmptyState
+          icon="📭"
+          title="No events yet"
+          description="Create your first event to start sending knocks to nearby people."
+          action={{ label: "Create Event", onClick: () => (window.location.href = "/portal/new") }}
+        />
+      ) : (
+        <div className="space-y-3">
+          {events.map((event) => {
+            const rate = event.knock_count > 0 ? Math.round((event.conversion_count / event.knock_count) * 100) : 0;
+            return (
+              <div key={event.id} className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+                <div className="flex items-start justify-between">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="font-semibold text-gray-900">{event.name}</h3>
+                      <Badge text={event.category} color="indigo" />
+                      {!event.is_active && <Badge text="inactive" color="gray" />}
+                    </div>
+                    <p className="text-sm text-gray-500 mt-0.5">{event.location_name || event.address || "No location set"}</p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center text-sm">
+                  <div className="bg-gray-50 rounded-lg py-2">
+                    <div className="font-semibold text-gray-900">{event.knock_count}</div>
+                    <div className="text-xs text-gray-500">Knocks Sent</div>
+                  </div>
+                  <div className="bg-gray-50 rounded-lg py-2">
+                    <div className="font-semibold text-gray-900">{event.conversion_count}</div>
+                    <div className="text-xs text-gray-500">Conversions</div>
+                  </div>
+                  <div className="bg-gray-50 rounded-lg py-2">
+                    <div className="font-semibold text-gray-900">{rate}%</div>
+                    <div className="text-xs text-gray-500">Conv. Rate</div>
+                  </div>
+                </div>
+
+                {event.is_active && (
+                  <Button variant="danger" label="Deactivate" size="sm" onClick={() => handleDeactivate(event.id)} />
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}

@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
 
 from knock_knock.core.model import (
     UserProfile, UserPreferences, SignupTier,
@@ -24,9 +25,46 @@ def init_stores(user_store: UserStore, tract_store: TractStore):
     _tract_store = tract_store
 
 
+class Tier1Request(BaseModel):
+    email: str
+    zip_code: str
+
+
+class Tier2Request(BaseModel):
+    email: str
+    zip_code: str
+    age_bracket: str
+    income_tier: int
+    family_status: str
+    preferred_categories: list[str] | None = None
+    price_tier: int = 2
+    adventure_level: int = 3
+    max_range_miles: int = 10
+    has_kids: bool = False
+
+
+class Tier3Request(BaseModel):
+    email: str
+    zip_code: str
+    age_bracket: str = ""
+    income_tier: int = 0
+    family_status: str = ""
+    preferred_categories: list[str] | None = None
+    price_tier: int = 2
+    adventure_level: int = 3
+    max_range_miles: int = 10
+    has_kids: bool = False
+
+
+class SliderRequest(BaseModel):
+    serendipity_slider: float = Field(ge=0.0, le=1.0)
+
+
 @router.post("/tier1")
-async def signup_tier1(email: str, zip_code: str):
+async def signup_tier1(body: Tier1Request):
     """Tier 1: email + ZIP, auto-enrich with census data."""
+    email = body.email
+    zip_code = body.zip_code
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email required")
     if not zip_code or len(zip_code) < 5:
@@ -82,21 +120,15 @@ async def signup_tier1(email: str, zip_code: str):
 
 
 @router.post("/tier2")
-async def signup_tier2(
-    email: str,
-    zip_code: str,
-    age_bracket: str,
-    income_tier: int,
-    family_status: str,
-    preferred_categories: list[str] | None = None,
-    price_tier: int = 2,
-    adventure_level: int = 3,
-    max_range_miles: int = 10,
-    has_kids: bool = False,
-):
-    if preferred_categories is None:
-        preferred_categories = ["food", "outdoors", "arts", "music"]
+async def signup_tier2(body: Tier2Request):
     """Tier 2: full quiz — user controls everything."""
+    email = body.email
+    zip_code = body.zip_code
+    age_bracket = body.age_bracket
+    income_tier = body.income_tier
+    family_status = body.family_status
+    preferred_categories = body.preferred_categories or ["food", "outdoors", "arts", "music"]
+
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email required")
 
@@ -106,10 +138,10 @@ async def signup_tier2(
 
     preferences = UserPreferences(
         categories=preferred_categories,
-        price_tier=price_tier,
-        adventure_level=adventure_level,
-        max_range_miles=max_range_miles,
-        has_kids=has_kids,
+        price_tier=body.price_tier,
+        adventure_level=body.adventure_level,
+        max_range_miles=body.max_range_miles,
+        has_kids=body.has_kids,
     )
 
     user = UserProfile(
@@ -131,21 +163,15 @@ async def signup_tier2(
 
 
 @router.post("/tier3")
-async def signup_tier3(
-    email: str,
-    zip_code: str,
-    age_bracket: str = "",
-    income_tier: int = 0,
-    family_status: str = "",
-    preferred_categories: list[str] | None = None,
-    price_tier: int = 2,
-    adventure_level: int = 3,
-    max_range_miles: int = 10,
-    has_kids: bool = False,
-):
-    if preferred_categories is None:
-        preferred_categories = ["food", "outdoors", "arts", "music"]
+async def signup_tier3(body: Tier3Request):
     """Tier 3: census enrichment + user quiz overrides where provided."""
+    email = body.email
+    zip_code = body.zip_code
+    age_bracket = body.age_bracket
+    income_tier = body.income_tier
+    family_status = body.family_status
+    preferred_categories = body.preferred_categories or ["food", "outdoors", "arts", "music"]
+
     if not email or "@" not in email:
         raise HTTPException(status_code=400, detail="Valid email required")
 
@@ -156,6 +182,7 @@ async def signup_tier3(
     # Census enrichment first
     tract_ids = _user_store.tract_for_zip(zip_code)
     enrichment = None
+    tract_data = None
 
     if tract_ids and _tract_store:
         tract_data = _tract_store.get_tract(tract_ids[0])
@@ -185,10 +212,10 @@ async def signup_tier3(
 
     preferences = UserPreferences(
         categories=preferred_categories,
-        price_tier=price_tier,
-        adventure_level=adventure_level,
-        max_range_miles=max_range_miles,
-        has_kids=has_kids,
+        price_tier=body.price_tier,
+        adventure_level=body.adventure_level,
+        max_range_miles=body.max_range_miles,
+        has_kids=body.has_kids,
     )
 
     user = UserProfile(
@@ -222,11 +249,11 @@ async def get_profile(user_id: str):
 
 
 @router.patch("/profile/{user_id}/slider")
-async def update_slider(user_id: str, serendipity_slider: float):
+async def update_slider(user_id: str, body: SliderRequest):
     user = _user_store.get(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    user.serendipity_slider = max(0.0, min(1.0, serendipity_slider))
+    user.serendipity_slider = max(0.0, min(1.0, body.serendipity_slider))
     user.updated_at = datetime.now(timezone.utc).isoformat()
     _user_store.save(user)
     return {"user_id": user.id, "serendipity_slider": user.serendipity_slider}

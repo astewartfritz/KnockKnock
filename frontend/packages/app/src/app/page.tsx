@@ -50,6 +50,10 @@ export default function WelcomePage() {
       <p className="text-xs text-gray-400">
         No broker. Your data, your control.
       </p>
+
+      <Link href="/portal" className="text-xs text-gray-400 hover:text-gray-600 underline">
+        I run an event or business
+      </Link>
     </div>
   );
 }

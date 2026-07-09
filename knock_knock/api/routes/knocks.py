@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel
 
 from knock_knock.core.store import UserStore, EventStore
 from knock_knock.core.engine.matcher import ClusterMatcher
@@ -46,16 +47,31 @@ def init(
     _trainer = trainer
 
 
+class EvaluateRequest(BaseModel):
+    user_id: str
+    lat: float = 0.0
+    lng: float = 0.0
+
+
+class SendKnockRequest(BaseModel):
+    user_id: str
+    event_id: str
+    triggered_by: str = "geo_fence"
+    channel: str = "push"
+
+
+class FeedbackRequest(BaseModel):
+    knock_id: str
+    signal: str
+
+
 @router.post("/evaluate")
-async def evaluate_knocks(
-    user_id: str,
-    lat: float = 0.0,
-    lng: float = 0.0,
-):
+async def evaluate_knocks(body: EvaluateRequest):
     """
     Evaluate all nearby events for a user and return scored knocks.
     Triggered by location update or manual refresh.
     """
+    user_id, lat, lng = body.user_id, body.lat, body.lng
     user = _user_store.get(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -102,15 +118,11 @@ async def evaluate_knocks(
 
 
 @router.post("/send")
-async def send_knock(
-    user_id: str,
-    event_id: str,
-    triggered_by: str = "geo_fence",
-    channel: str = "push",
-):
+async def send_knock(body: SendKnockRequest):
     """
     Manually or automatically send a specific knock to a user.
     """
+    user_id, event_id, triggered_by, channel = body.user_id, body.event_id, body.triggered_by, body.channel
     user = _user_store.get(user_id)
     event = _event_store.get(event_id)
     if not user:
@@ -149,11 +161,12 @@ async def send_knock(
 
 
 @router.post("/feedback")
-async def submit_feedback(knock_id: str, signal: str):
+async def submit_feedback(body: FeedbackRequest):
     """
     Record user feedback on a knock.
     signal: dismissed | saved | navigated | went_liked | went_disliked | not_interested
     """
+    knock_id, signal = body.knock_id, body.signal
     success, value = ingest_feedback(knock_id, signal, _deliverer)
     if not success:
         raise HTTPException(status_code=404, detail="Knock not found or invalid signal")
