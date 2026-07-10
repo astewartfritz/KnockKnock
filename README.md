@@ -8,8 +8,9 @@ A proactive recommendation system that uses **your data, not a broker's**. Combi
 
 ### Backend
 
+From the repository root (where `pyproject.toml` lives):
+
 ```bash
-cd knock_knock
 pip install -e .
 python -m knock_knock.api.server
 ```
@@ -19,12 +20,23 @@ The API starts at `http://127.0.0.1:8000`. Health check: `GET /api/health`
 ### Frontend
 
 ```bash
-cd knock_knock/frontend
+cd frontend
 npm install
 npm run dev
 ```
 
 The UI starts at `http://localhost:3000`.
+
+### Tests
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
+The suite in `tests/` covers the JSON API contract end-to-end (signup
+tiers, event creation, the geo-fence middleware, and the full
+seed → evaluate → send → feedback knock flow).
 
 ### Seed Demo Data
 
