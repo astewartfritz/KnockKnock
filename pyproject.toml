@@ -21,5 +21,8 @@ dev = [
 [tool.setuptools.packages.find]
 include = ["knock_knock*"]
 
+[tool.setuptools.package-data]
+knock_knock = ["ingest/*.json"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]

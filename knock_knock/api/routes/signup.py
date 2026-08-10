@@ -3,8 +3,10 @@ from __future__ import annotations
 import json
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
+
+from knock_knock.api.auth import KIND_USER, require_user, sign_token
 
 from knock_knock.core.model import (
     UserProfile, UserPreferences, SignupTier,
@@ -113,6 +115,7 @@ async def signup_tier1(body: Tier1Request):
     _user_store.save(user)
     return {
         "user_id": user.id,
+        "token": sign_token(user.id, KIND_USER),
         "tier": "tier_1",
         "enriched": enrichment is not None,
         "message": "Welcome! Fine-tune your preferences for better knocks.",
@@ -157,6 +160,7 @@ async def signup_tier2(body: Tier2Request):
     _user_store.save(user)
     return {
         "user_id": user.id,
+        "token": sign_token(user.id, KIND_USER),
         "tier": "tier_2",
         "message": "You're all set! Your knocks start now.",
     }
@@ -233,6 +237,7 @@ async def signup_tier3(body: Tier3Request):
     _user_store.save(user)
     return {
         "user_id": user.id,
+        "token": sign_token(user.id, KIND_USER),
         "tier": "tier_3",
         "enriched": enrichment is not None,
         "overrides_applied": bool(age_bracket or income_tier or family_status),
@@ -240,19 +245,31 @@ async def signup_tier3(body: Tier3Request):
     }
 
 
-@router.get("/profile/{user_id}")
-async def get_profile(user_id: str):
+def _own_profile(user_id: str, caller_id: str):
+    """
+    Load a profile, refusing to serve anyone else's.
+
+    These routes return email plus full census enrichment, so without this
+    check any known or guessed user_id leaked someone's personal data.
+    """
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Not your profile")
     user = _user_store.get(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
-    return user.to_dict()
+    return user
+
+
+@router.get("/profile/{user_id}")
+async def get_profile(user_id: str, caller_id: str = Depends(require_user)):
+    return _own_profile(user_id, caller_id).to_dict()
 
 
 @router.patch("/profile/{user_id}/slider")
-async def update_slider(user_id: str, body: SliderRequest):
-    user = _user_store.get(user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+async def update_slider(
+    user_id: str, body: SliderRequest, caller_id: str = Depends(require_user)
+):
+    user = _own_profile(user_id, caller_id)
     user.serendipity_slider = max(0.0, min(1.0, body.serendipity_slider))
     user.updated_at = datetime.now(timezone.utc).isoformat()
     _user_store.save(user)
@@ -260,10 +277,10 @@ async def update_slider(user_id: str, body: SliderRequest):
 
 
 @router.patch("/profile/{user_id}/preferences")
-async def update_preferences(user_id: str, preferences: dict):
-    user = _user_store.get(user_id)
-    if not user:
-        raise HTTPException(status_code=404, detail="User not found")
+async def update_preferences(
+    user_id: str, preferences: dict, caller_id: str = Depends(require_user)
+):
+    user = _own_profile(user_id, caller_id)
     for key, value in preferences.items():
         if hasattr(user.preferences, key):
             setattr(user.preferences, key, value)

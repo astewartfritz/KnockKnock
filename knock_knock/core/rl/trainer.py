@@ -63,17 +63,16 @@ class FeedbackTrainer:
             if signal == FeedbackSignal.WENT_LIKED and event_category:
                 cluster.preferred_categories[event_category] = \
                     cluster.preferred_categories.get(event_category, 0) + 0.1
-                cluster.conversion_count += 1
 
-            if signal == FeedbackSignal.DISMISSED:
-                cluster.knock_count += 1
-
+            # Counted once per feedback event. WENT_LIKED previously
+            # incremented conversion_count twice (and DISMISSED bumped
+            # knock_count on top of the unconditional increment below),
+            # which inflated conversion_rate above its true value.
             if signal == FeedbackSignal.WENT_LIKED:
                 cluster.conversion_count += 1
 
             cluster.knock_count += 1
-            if cluster.knock_count > 0:
-                cluster.conversion_rate = cluster.conversion_count / cluster.knock_count
+            cluster.conversion_rate = cluster.conversion_count / cluster.knock_count
 
             cluster.last_updated = datetime.now(timezone.utc).isoformat()
             self._matcher.register_cluster(cluster)

@@ -6,31 +6,31 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from knock_knock.core.model import UserProfile, Event, GeoFence
+from knock_knock.core.store.knock_store import KnockStore
 
 
 class LocationEngine:
     """
     Evaluates geo-fences and determines when a user is near an event.
+
+    Cooldowns are persisted in the KnockStore rather than held in memory, so
+    the 7-day anti-spam window is not reset by a restart.
     """
 
-    def __init__(self):
-        self._cooldowns: dict[str, dict[str, float]] = {}  # user_id -> {event_id -> timestamp}
+    def __init__(self, knock_store: KnockStore):
+        self._store = knock_store
 
     def set_cooldown(self, user_id: str, event_id: str, hours: int = 168):
         """Set cooldown (default: 7 days) before this user can be knocked for this event again."""
-        if user_id not in self._cooldowns:
-            self._cooldowns[user_id] = {}
-        self._cooldowns[user_id][event_id] = time.time() + (hours * 3600)
+        self._store.set_cooldown(user_id, event_id, hours)
 
     def is_on_cooldown(self, user_id: str, event_id: str) -> bool:
         """Check if user is still on cooldown for this event."""
-        user_cooldowns = self._cooldowns.get(user_id, {})
-        expiry = user_cooldowns.get(event_id, 0)
-        return time.time() < expiry
+        return self._store.is_on_cooldown(user_id, event_id)
 
     def clear_cooldowns(self, user_id: str):
         """Clear all cooldowns for a user (e.g., when they explicitly request more knocks)."""
-        self._cooldowns.pop(user_id, None)
+        self._store.clear_cooldowns(user_id)
 
     def check_geo_fence(
         self,
@@ -69,11 +69,12 @@ class LocationEngine:
         Return events within range that the user hasn't been knocked for recently.
         """
         results = []
+        on_cooldown = self._store.active_cooldown_event_ids(user.id)
         for event in events:
             if not event.geo_fence or not event.is_active:
                 continue
 
-            if self.is_on_cooldown(user.id, event.id):
+            if event.id in on_cooldown:
                 continue
 
             inside, distance = self.check_geo_fence(user_lat, user_lng, event.geo_fence)

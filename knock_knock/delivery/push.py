@@ -1,15 +1,22 @@
 from __future__ import annotations
 
-from knock_knock.core.model import Knock, FeedbackSignal, UserProfile, Event
+from datetime import datetime, timezone
+
+from knock_knock.core.model import Knock, FeedbackSignal
+from knock_knock.core.store.knock_store import KnockStore
 
 
 class KnockDeliverer:
     """
     Sends knocks to users and records delivery state.
+
+    Backed by a KnockStore so knock history and feedback survive restarts —
+    the feedback trainer learns from this data, so losing it on every deploy
+    reset the model.
     """
 
-    def __init__(self):
-        self._knocks: dict[str, Knock] = {}
+    def __init__(self, knock_store: KnockStore):
+        self._store = knock_store
 
     def dispatch(
         self,
@@ -32,16 +39,17 @@ class KnockDeliverer:
             serendipity_score=serendipity_score,
             cluster_id=cluster_id,
             explain_text=explain_text,
+            delivered_at=datetime.now(timezone.utc).isoformat(),
         )
-        self._knocks[knock.id] = knock
+        self._store.save(knock)
         return knock
 
     def record_seen(self, knock_id: str) -> bool:
-        knock = self._knocks.get(knock_id)
+        knock = self._store.get(knock_id)
         if not knock:
             return False
-        from datetime import datetime, timezone
         knock.seen_at = datetime.now(timezone.utc).isoformat()
+        self._store.save(knock)
         return True
 
     def record_feedback(
@@ -55,24 +63,24 @@ class KnockDeliverer:
         Returns:
             (success, feedback_value)
         """
-        knock = self._knocks.get(knock_id)
+        knock = self._store.get(knock_id)
         if not knock:
             return (False, 0.0)
 
-        from datetime import datetime, timezone
         knock.feedback = signal.value
         knock.feedback_at = datetime.now(timezone.utc).isoformat()
         knock.feedback_value = _signal_value(signal)
+        self._store.save(knock)
         return (True, knock.feedback_value)
 
     def get_knock(self, knock_id: str) -> Knock | None:
-        return self._knocks.get(knock_id)
+        return self._store.get(knock_id)
 
     def knocks_for_user(self, user_id: str) -> list[Knock]:
-        return [k for k in self._knocks.values() if k.user_id == user_id]
+        return self._store.list_for_user(user_id)
 
     def pending_knocks(self) -> list[Knock]:
-        return [k for k in self._knocks.values() if k.delivered_at is None]
+        return self._store.pending()
 
 
 def _signal_value(signal: FeedbackSignal) -> float:

@@ -93,27 +93,53 @@ class ClusterMatcher:
         scored.sort(key=lambda x: x[0], reverse=True)
         return [c for _, c in scored[:top_n]]
 
+    MIN_CLUSTER_MEMBERS = 3
+
+    @staticmethod
+    def income_band(income_tier: int) -> int:
+        """
+        Collapse the 1-5 income tier into 3 bands.
+
+        Clustering on the raw tier crossed with age *and* family status gave
+        ~150 possible keys, so at any realistic user count almost no group
+        reached the minimum size — clusters were never built, match_user()
+        always returned None, and the cluster consensus boost contributed
+        nothing to scoring.
+        """
+        if income_tier <= 2:
+            return 1        # under ~$100k
+        if income_tier == 3:
+            return 2        # ~$100k-$150k
+        return 3            # $150k+
+
     def build_clusters_from_data(self) -> list[DemographicCluster]:
         """
         Auto-build clusters from existing user data.
-        Groups users by age + income + family status.
+        Groups users by age bracket + income band (6 x 3 = 18 possible keys).
         """
         users = self._user_store.all_users()
         groups: dict[str, list[UserProfile]] = {}
 
         for user in users:
-            key = f"{user.age_bracket}|{user.income_tier}|{user.family_status}"
-            if key not in groups:
-                groups[key] = []
-            groups[key].append(user)
+            if not user.age_bracket:
+                continue    # not enough demographic signal to place them
+            key = f"{user.age_bracket}|{self.income_band(user.income_tier)}"
+            groups.setdefault(key, []).append(user)
 
         clusters = []
         for key, members in groups.items():
-            if len(members) < 3:
-                continue  # skip tiny groups
+            if len(members) < self.MIN_CLUSTER_MEMBERS:
+                continue  # too small to be a trustworthy consensus signal
 
-            age_bracket, income_str, family_status = key.split("|")
-            income_tier = int(income_str)
+            age_bracket, _band = key.split("|")
+            income_tier = round(sum(m.income_tier for m in members) / len(members))
+            # Modal family status among members — descriptive only, since it is
+            # deliberately not part of the grouping key.
+            family_counts: dict[str, int] = {}
+            for m in members:
+                if m.family_status:
+                    family_counts[m.family_status] = family_counts.get(m.family_status, 0) + 1
+            family_status = max(family_counts, key=family_counts.get) if family_counts else ""
 
             # Aggregate tract IDs
             tract_ids = list(set(
@@ -147,6 +173,10 @@ class ClusterMatcher:
                 serendipity_tolerance_avg=round(slider_avg, 2),
                 user_count=len(members),
             )
+            # Without this every cluster reported confidence 0.0, so the
+            # avg_confidence in /api/health was always zero.
+            from knock_knock.core.engine.scorer import compute_confidence
+            cluster.confidence = round(compute_confidence(cluster), 3)
 
             self.register_cluster(cluster)
             clusters.append(cluster)

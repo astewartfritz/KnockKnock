@@ -4,9 +4,10 @@ import json
 from datetime import datetime, timezone
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from knock_knock.api.auth import require_user
 from knock_knock.core.store import UserStore, EventStore
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.core.engine.scorer import score_knock, compute_confidence
@@ -47,14 +48,14 @@ def init(
     _trainer = trainer
 
 
+# The caller's identity comes from the bearer token, never from the request
+# body — otherwise anyone could evaluate, dispatch, or rate knocks as any user.
 class EvaluateRequest(BaseModel):
-    user_id: str
     lat: float = 0.0
     lng: float = 0.0
 
 
 class SendKnockRequest(BaseModel):
-    user_id: str
     event_id: str
     triggered_by: str = "geo_fence"
     channel: str = "push"
@@ -66,12 +67,12 @@ class FeedbackRequest(BaseModel):
 
 
 @router.post("/evaluate")
-async def evaluate_knocks(body: EvaluateRequest):
+async def evaluate_knocks(body: EvaluateRequest, user_id: str = Depends(require_user)):
     """
     Evaluate all nearby events for a user and return scored knocks.
     Triggered by location update or manual refresh.
     """
-    user_id, lat, lng = body.user_id, body.lat, body.lng
+    lat, lng = body.lat, body.lng
     user = _user_store.get(user_id)
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
@@ -118,11 +119,11 @@ async def evaluate_knocks(body: EvaluateRequest):
 
 
 @router.post("/send")
-async def send_knock(body: SendKnockRequest):
+async def send_knock(body: SendKnockRequest, user_id: str = Depends(require_user)):
     """
     Manually or automatically send a specific knock to a user.
     """
-    user_id, event_id, triggered_by, channel = body.user_id, body.event_id, body.triggered_by, body.channel
+    event_id, triggered_by, channel = body.event_id, body.triggered_by, body.channel
     user = _user_store.get(user_id)
     event = _event_store.get(event_id)
     if not user:
@@ -161,22 +162,34 @@ async def send_knock(body: SendKnockRequest):
 
 
 @router.post("/feedback")
-async def submit_feedback(body: FeedbackRequest):
+async def submit_feedback(body: FeedbackRequest, user_id: str = Depends(require_user)):
     """
     Record user feedback on a knock.
     signal: dismissed | saved | navigated | went_liked | went_disliked | not_interested
     """
     knock_id, signal = body.knock_id, body.signal
+
+    # Ownership is checked before recording, so one user cannot poison another
+    # user's feedback history (which trains the cluster model).
+    knock = _deliverer.get_knock(knock_id)
+    if not knock:
+        raise HTTPException(status_code=404, detail="Knock not found")
+    if knock.user_id != user_id:
+        raise HTTPException(status_code=403, detail="Not your knock")
+
     success, value = ingest_feedback(knock_id, signal, _deliverer)
     if not success:
-        raise HTTPException(status_code=404, detail="Knock not found or invalid signal")
+        raise HTTPException(status_code=400, detail="Invalid feedback signal")
 
-    # Feed into trainer for cluster model update
-    knock = _deliverer.get_knock(knock_id)
-    if knock:
-        from knock_knock.core.model import FeedbackSignal
-        fb = FeedbackSignal(signal)
-        _trainer.process_feedback(knock.user_id, knock_id, fb)
+    # Feed into trainer for cluster model update. The event's category has to
+    # come along or the trainer's category-learning branches never fire — it
+    # was previously called with the default empty string.
+    from knock_knock.core.model import FeedbackSignal
+    event = _event_store.get(knock.event_id)
+    _trainer.process_feedback(
+        knock.user_id, knock_id, FeedbackSignal(signal),
+        event_category=event.category if event else "",
+    )
 
     return {
         "knock_id": knock_id,
@@ -186,7 +199,11 @@ async def submit_feedback(body: FeedbackRequest):
 
 
 @router.get("/history/{user_id}")
-async def knock_history(user_id: str, limit: int = 20):
+async def knock_history(
+    user_id: str, limit: int = 20, caller_id: str = Depends(require_user)
+):
+    if user_id != caller_id:
+        raise HTTPException(status_code=403, detail="Not your knock history")
     knocks = _deliverer.knocks_for_user(user_id)
     knocks.sort(key=lambda k: k.created_at, reverse=True)
     return {

@@ -43,7 +43,12 @@ class UserPreferences:
     price_tier: int = 2           # 1=$ 2=$$ 3=$$$ 4=$$$$
     adventure_level: int = 3     # 1=stick to what I know, 5=try anything
     max_range_miles: int = 10
-    active_days: list[str] = field(default_factory=lambda: ["sat", "sun"])
+    # Reachable every day by default — users narrow this themselves. Defaulting
+    # to weekends only meant a new signup got no proactive knocks Mon-Fri once
+    # the scheduler actually started enforcing this field.
+    active_days: list[str] = field(
+        default_factory=lambda: ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    )
     active_hours_start: int = 10  # 24h
     active_hours_end: int = 22    # 24h
     has_kids: bool = False
@@ -149,7 +154,7 @@ class UserProfile:
                 price_tier=pref.get("price_tier", 2),
                 adventure_level=pref.get("adventure_level", 3),
                 max_range_miles=pref.get("max_range_miles", 10),
-                active_days=pref.get("active_days", ["sat", "sun"]),
+                active_days=pref.get("active_days", UserPreferences().active_days),
                 active_hours_start=pref.get("active_hours_start", 10),
                 active_hours_end=pref.get("active_hours_end", 22),
                 has_kids=pref.get("has_kids", False),

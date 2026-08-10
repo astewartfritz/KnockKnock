@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import time
 from typing import Callable
@@ -7,10 +8,12 @@ from typing import Callable
 
 class LocationUpdateMiddleware:
     """
-    Raw ASGI middleware that rate-limits user location updates.
-    Reading the body here consumes the original receive channel, so a
-    replay receive is passed downstream — otherwise the route handler's
-    own body parse fails with "Receive channel has not been made available".
+    Rate-limits location updates per caller.
+
+    Keys off the bearer token in the request headers rather than a user_id in
+    the JSON body. Reading the body here meant consuming the ASGI receive
+    channel and replaying it downstream just to identify the caller; the header
+    carries the same identity and costs nothing to read.
     """
 
     def __init__(
@@ -22,39 +25,36 @@ class LocationUpdateMiddleware:
         self._rate_limit = rate_limit_per_minute
         self._last_update: dict[str, float] = {}
 
+    def _caller_key(self, scope) -> str:
+        for name, value in scope.get("headers", []):
+            if name == b"authorization":
+                return hashlib.sha256(value).hexdigest()[:16]
+        client = scope.get("client")
+        return client[0] if client else "anonymous"
+
     async def __call__(self, scope, receive, send):
-        if scope["type"] != "http" or scope["path"] != "/api/location/update" or scope["method"] != "POST":
+        if (
+            scope["type"] != "http"
+            or scope["path"] != "/api/location/update"
+            or scope["method"] != "POST"
+        ):
             await self.app(scope, receive, send)
             return
 
-        from starlette.requests import Request
-        req = Request(scope, receive=receive)
-        body_bytes = await req.body()
+        key = self._caller_key(scope)
+        now = time.time()
+        last = self._last_update.get(key, 0)
+        if now - last < (60.0 / self._rate_limit):
+            await send({
+                "type": "http.response.start",
+                "status": 429,
+                "headers": [(b"content-type", b"application/json")],
+            })
+            await send({
+                "type": "http.response.body",
+                "body": json.dumps({"detail": "Location updates rate-limited"}).encode(),
+            })
+            return
 
-        async def replay_receive():
-            return {"type": "http.request", "body": body_bytes, "more_body": False}
-
-        try:
-            body = json.loads(body_bytes) if body_bytes else {}
-        except json.JSONDecodeError:
-            body = {}
-
-        user_id = body.get("user_id", "")
-        if user_id:
-            now = time.time()
-            last = self._last_update.get(user_id, 0)
-            if now - last < (60.0 / self._rate_limit):
-                response = {
-                    "type": "http.response.start",
-                    "status": 429,
-                    "headers": [(b"content-type", b"application/json")],
-                }
-                await send(response)
-                await send({
-                    "type": "http.response.body",
-                    "body": json.dumps({"detail": "Location updates rate-limited"}).encode(),
-                })
-                return
-            self._last_update[user_id] = now
-
-        await self.app(scope, replay_receive, send)
+        self._last_update[key] = now
+        await self.app(scope, receive, send)

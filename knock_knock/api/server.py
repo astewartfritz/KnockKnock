@@ -2,11 +2,13 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from knock_knock.core.store import UserStore, TractStore, EventStore
+from knock_knock.api.auth import admin_is_open, require_admin, require_user
+
+from knock_knock.core.store import UserStore, TractStore, EventStore, KnockStore
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.delivery.push import KnockDeliverer
 from knock_knock.trigger.location import LocationEngine, KnockScheduler
@@ -17,7 +19,7 @@ from knock_knock.api.middleware.geo import LocationUpdateMiddleware
 logger = logging.getLogger("knock_knock")
 
 class LocationUpdateRequest(BaseModel):
-    user_id: str
+    # The caller is identified by their bearer token, not by the body.
     lat: float = Field(ge=-90, le=90)
     lng: float = Field(ge=-180, le=180)
 
@@ -47,10 +49,11 @@ def create_app(data_dir: str = "data") -> FastAPI:
     user_store = UserStore(db_path=db_path)
     tract_store = TractStore(db_path=db_path)
     event_store = EventStore(db_path=db_path)
+    knock_store = KnockStore(db_path=db_path)
 
     matcher = ClusterMatcher(user_store, tract_store)
-    deliverer = KnockDeliverer()
-    location_engine = LocationEngine()
+    deliverer = KnockDeliverer(knock_store)
+    location_engine = LocationEngine(knock_store)
     scheduler = KnockScheduler(location_engine)
     trainer = FeedbackTrainer(user_store, matcher)
 
@@ -58,6 +61,18 @@ def create_app(data_dir: str = "data") -> FastAPI:
     logger.info(f"Data dir: {os.path.abspath(data_dir)}")
     logger.info(f"Database: {os.path.abspath(db_path)}")
     logger.info(f"CORS origins: {origins}")
+    if admin_is_open():
+        logger.warning(
+            "KNOCK_ADMIN_SECRET is not set — /api/admin/* endpoints are UNAUTHENTICATED. "
+            "Set it before exposing this server beyond localhost."
+        )
+
+    if tract_store.tract_count() == 0:
+        try:
+            from knock_knock.ingest import load_bundled_tracts
+            load_bundled_tracts(tract_store, user_store)
+        except Exception as e:
+            logger.warning(f"Bundled census load failed: {e}")
 
     try:
         clusters = matcher.build_clusters_from_data()
@@ -75,11 +90,13 @@ def create_app(data_dir: str = "data") -> FastAPI:
     app.add_middleware(LocationUpdateMiddleware)
 
     @app.post("/api/location/update")
-    async def update_location(body: LocationUpdateRequest):
+    async def update_location(
+        body: LocationUpdateRequest, user_id: str = Depends(require_user)
+    ):
         from knock_knock.core.engine.scorer import score_knock
         from knock_knock.core.engine.slider import safe_bet_threshold
 
-        user = user_store.get(body.user_id)
+        user = user_store.get(user_id)
         if not user:
             raise HTTPException(status_code=404, detail="User not found")
 
@@ -92,7 +109,15 @@ def create_app(data_dir: str = "data") -> FastAPI:
         )
 
         live_knocks = []
+        suppressed = 0
         for event, distance in nearby:
+            # This is the proactive path — an unprompted knock — so it honours
+            # the user's quiet hours and active days. A manual refresh via
+            # /api/knocks/evaluate deliberately skips this gate: the user asked.
+            if not scheduler.should_knock_now(user, event, distance):
+                suppressed += 1
+                continue
+
             combined, precision, explain = score_knock(
                 event, user, cluster,
                 slider=user.serendipity_slider,
@@ -103,7 +128,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
                 continue
 
             knock = deliverer.dispatch(
-                user_id=body.user_id,
+                user_id=user_id,
                 event_id=event.id,
                 triggered_by="geo_fence",
                 channel="push",
@@ -112,11 +137,14 @@ def create_app(data_dir: str = "data") -> FastAPI:
                 cluster_id=cluster.id if cluster else "",
                 explain_text=explain,
             )
-            location_engine.set_cooldown(body.user_id, event.id)
+            location_engine.set_cooldown(user_id, event.id)
             event_store.increment_knock(event.id)
 
             live_knocks.append({
                 "knock_id": knock.id,
+                # Without event_id a client that receives a knock has no way to
+                # link through to the event it refers to.
+                "event_id": event.id,
                 "event_name": event.name,
                 "category": event.category,
                 "distance_miles": round(distance, 1),
@@ -128,6 +156,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
         return {
             "knocks": live_knocks[:3],
             "evaluated": len(nearby),
+            "suppressed_by_schedule": suppressed,
             "cluster_id": cluster.id if cluster else None,
         }
 
@@ -149,7 +178,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
             "avg_confidence": round(total_confidence, 3),
         }
 
-    @app.post("/api/admin/rebuild-clusters")
+    @app.post("/api/admin/rebuild-clusters", dependencies=[Depends(require_admin)])
     async def rebuild_clusters():
         try:
             count = len(matcher.build_clusters_from_data())
@@ -157,7 +186,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-    @app.post("/api/admin/import-census")
+    @app.post("/api/admin/import-census", dependencies=[Depends(require_admin)])
     async def import_census(state_fips: str = "06"):
         from knock_knock.ingest import import_state_tracts
         try:
@@ -166,7 +195,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
 
-    @app.post("/api/admin/seed")
+    @app.post("/api/admin/seed", dependencies=[Depends(require_admin)])
     async def seed_data(body: SeedRequest):
         import random
         from knock_knock.core.model import (
@@ -174,28 +203,69 @@ def create_app(data_dir: str = "data") -> FastAPI:
         )
 
         CATEGORIES = ["food", "outdoors", "arts", "music", "sports", "shopping", "nightlife", "family", "education", "wellness"]
-        AGE_BRACKETS = ["18-24", "25-34", "35-44", "45-54", "55-64", "65+"]
-        FAMILY_STATUSES = ["single", "couple", "young_kids", "teens", "empty_nest"]
+
+        # Draw seeded users from a handful of correlated archetypes rather than
+        # sampling every attribute independently. Uniform random draws spread
+        # users across ~150 demographic combinations, so no group ever reached
+        # the cluster minimum and the consensus engine had nothing to work with.
+        # Real populations cluster; this seeds data that does too.
+        ARCHETYPES = [
+            {
+                "age_bracket": "25-34", "income_tier": 4, "family_status": "single",
+                "categories": ["nightlife", "music", "food", "arts"],
+                "price_tier": 3, "adventure_level": 4, "max_range_miles": 15, "has_kids": False,
+            },
+            {
+                "age_bracket": "25-34", "income_tier": 2, "family_status": "couple",
+                "categories": ["food", "outdoors", "music"],
+                "price_tier": 2, "adventure_level": 4, "max_range_miles": 12, "has_kids": False,
+            },
+            {
+                "age_bracket": "35-44", "income_tier": 4, "family_status": "young_kids",
+                "categories": ["family", "outdoors", "education", "food"],
+                "price_tier": 3, "adventure_level": 2, "max_range_miles": 8, "has_kids": True,
+            },
+            {
+                "age_bracket": "45-54", "income_tier": 5, "family_status": "teens",
+                "categories": ["arts", "food", "wellness", "shopping"],
+                "price_tier": 4, "adventure_level": 3, "max_range_miles": 20, "has_kids": True,
+            },
+            {
+                "age_bracket": "55-64", "income_tier": 3, "family_status": "empty_nest",
+                "categories": ["arts", "wellness", "education", "outdoors"],
+                "price_tier": 2, "adventure_level": 2, "max_range_miles": 10, "has_kids": False,
+            },
+        ]
+        ZIPS = ["90210", "10001", "60614", "94102", "98101"]
 
         created_users = 0
         for i in range(body.user_count):
+            arch = ARCHETYPES[i % len(ARCHETYPES)]
+            zip_code = random.choice(ZIPS)
+            tracts = user_store.tract_for_zip(zip_code)
+
+            # Jitter around the archetype so members are similar, not identical.
+            extra = [c for c in CATEGORIES if c not in arch["categories"]]
+            categories = arch["categories"] + random.sample(extra, random.randint(0, 2))
+
             prefs = UserPreferences(
-                categories=random.sample(CATEGORIES, random.randint(3, 6)),
-                price_tier=random.randint(1, 4),
-                adventure_level=random.randint(1, 5),
-                max_range_miles=random.randint(3, 20),
-                has_kids=random.choice([True, False]),
+                categories=categories,
+                price_tier=max(1, min(4, arch["price_tier"] + random.randint(-1, 1))),
+                adventure_level=max(1, min(5, arch["adventure_level"] + random.randint(-1, 1))),
+                max_range_miles=max(3, arch["max_range_miles"] + random.randint(-3, 3)),
+                has_kids=arch["has_kids"],
             )
             profile = UserProfile(
                 id=f"seed_user_{i}",
                 email=f"seed{i}@knock.test",
-                zip_code=random.choice(["90210", "10001", "60614", "94102", "98101"]),
+                zip_code=zip_code,
+                census_tract_id=tracts[0] if tracts else "",
                 signup_tier=SignupTier.TIER_2,
-                age_bracket=random.choice(AGE_BRACKETS),
-                income_tier=random.randint(1, 5),
-                family_status=random.choice(FAMILY_STATUSES),
+                age_bracket=arch["age_bracket"],
+                income_tier=max(1, min(5, arch["income_tier"] + random.randint(-1, 1))),
+                family_status=arch["family_status"],
                 preferences=prefs,
-                serendipity_slider=round(random.uniform(0.1, 0.9), 2),
+                serendipity_slider=round(random.uniform(0.15, 0.6), 2),
             )
             user_store.save(profile)
             created_users += 1

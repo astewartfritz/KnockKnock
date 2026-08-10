@@ -2,9 +2,10 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from knock_knock.api.auth import KIND_OWNER, require_owner, sign_token
 from knock_knock.core.model import Event, GeoFence, DemographicTag
 from knock_knock.core.store import EventStore
 
@@ -18,8 +19,11 @@ def init_store(store: EventStore):
     _event_store = store
 
 
-class CreateEventRequest(BaseModel):
+class ClaimOwnerRequest(BaseModel):
     owner_id: str
+
+
+class CreateEventRequest(BaseModel):
     name: str
     description: str = ""
     category: str = "other"
@@ -39,8 +43,23 @@ class CreateEventRequest(BaseModel):
     website: str = ""
 
 
+@router.post("/claim")
+async def claim_owner(body: ClaimOwnerRequest):
+    """
+    Issue an owner token for a business/owner identifier.
+
+    Deliberately open, matching the product's no-account portal: the token is
+    what scopes subsequent writes, so an owner can only mutate their own
+    events rather than anything they can name.
+    """
+    owner_id = body.owner_id.strip()
+    if not owner_id:
+        raise HTTPException(status_code=400, detail="Owner ID required")
+    return {"owner_id": owner_id, "token": sign_token(owner_id, KIND_OWNER)}
+
+
 @router.post("/create")
-async def create_event(body: CreateEventRequest):
+async def create_event(body: CreateEventRequest, owner_id: str = Depends(require_owner)):
     if not body.name.strip():
         raise HTTPException(status_code=400, detail="Event name required")
 
@@ -57,7 +76,7 @@ async def create_event(body: CreateEventRequest):
     )
 
     event = Event(
-        owner_id=body.owner_id,
+        owner_id=owner_id,
         name=body.name,
         description=body.description,
         category=body.category,
@@ -79,11 +98,21 @@ async def create_event(body: CreateEventRequest):
 
 
 @router.get("/list")
-async def list_events(category: str = "", owner_id: str = "", limit: int = 50):
-    if owner_id:
-        events = _event_store.list_by_owner(owner_id)
-    else:
-        events = _event_store.list_active(category=category, limit=limit)
+async def list_events(category: str = "", limit: int = 50):
+    """Public discovery listing of active events."""
+    events = _event_store.list_active(category=category, limit=limit)
+    return {"events": [e.to_dict() for e in events], "count": len(events)}
+
+
+@router.get("/mine")
+async def list_my_events(owner_id: str = Depends(require_owner)):
+    """
+    An owner's own events, including inactive ones and performance stats.
+
+    Split out from /list because it exposes per-event knock and conversion
+    counts, which used to be readable by passing any owner_id as a query param.
+    """
+    events = _event_store.list_by_owner(owner_id)
     return {"events": [e.to_dict() for e in events], "count": len(events)}
 
 
@@ -96,10 +125,12 @@ async def get_event(event_id: str):
 
 
 @router.post("/{event_id}/deactivate")
-async def deactivate_event(event_id: str):
+async def deactivate_event(event_id: str, owner_id: str = Depends(require_owner)):
     event = _event_store.get(event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
+    if event.owner_id != owner_id:
+        raise HTTPException(status_code=403, detail="Not your event")
     event.is_active = False
     event.updated_at = datetime.now(timezone.utc).isoformat()
     _event_store.save(event)
