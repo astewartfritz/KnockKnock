@@ -14,8 +14,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Web Push payload encryption needs P-256 ECDH, HKDF and AES-GCM, none of
+# which are in the standard library. Kept optional so the core install stays
+# dependency-light; push degrades gracefully when it is absent.
+push = [
+    "pywebpush>=1.14",
+]
 dev = [
     "pytest>=7.0",
+    "pywebpush>=1.14",
 ]
 
 [tool.setuptools.packages.find]

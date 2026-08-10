@@ -1,17 +1,23 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { SerendipitySlider, Button, LoadingSpinner, getProfile, updateSlider } from "@knock/shared";
+import { SerendipitySlider, Button, LoadingSpinner, getProfile, updateSlider, getPushStatus, sendTestPush } from "@knock/shared";
 import type { UserProfile } from "@knock/shared";
 import { BottomNav } from "../../components/BottomNav";
 import { getUserId, clearUserId } from "../../lib/session";
+import { enablePush, disablePush, pushSupported, currentSubscription } from "../../lib/push";
 
 export default function ProfilePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [slider, setSlider] = useState(0.3);
-  const [muted, setMuted] = useState(false);
+
+  // Push state
+  const [pushOn, setPushOn] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushNote, setPushNote] = useState("");
+  const [pushBlocked, setPushBlocked] = useState("");
 
   useEffect(() => {
     const userId = getUserId();
@@ -26,6 +32,75 @@ export default function ProfilePage() {
       })
       .catch((err: any) => setError(err.detail || err.message || "Couldn't load profile"))
       .finally(() => setLoading(false));
+  }, []);
+
+  // Reflect the browser's actual subscription rather than a local flag, so
+  // the toggle stays honest across reloads and permission changes.
+  useEffect(() => {
+    if (!pushSupported()) {
+      setPushBlocked("This browser doesn't support push notifications.");
+      return;
+    }
+    if (typeof Notification !== "undefined" && Notification.permission === "denied") {
+      setPushBlocked("Notifications are blocked in your browser settings.");
+    }
+    currentSubscription()
+      .then((sub) => setPushOn(Boolean(sub)))
+      .catch(() => setPushOn(false));
+    getPushStatus()
+      .then((s) => {
+        if (!s.available) setPushBlocked(s.reason || "Push is not configured on the server.");
+      })
+      .catch(() => {});
+  }, []);
+
+  const handleTogglePush = useCallback(async (next: boolean) => {
+    setPushBusy(true);
+    setPushNote("");
+    try {
+      if (next) {
+        const { status, detail } = await enablePush();
+        if (status === "ready") {
+          setPushOn(true);
+          setPushNote("You'll get a knock even when the app is closed.");
+        } else if (status === "denied") {
+          setPushBlocked("Notifications are blocked in your browser settings.");
+        } else if (status === "unconfigured") {
+          setPushBlocked(detail || "Push is not configured on the server.");
+        } else if (status === "unreachable") {
+          // Transient, so surface it as a retryable note rather than a
+          // permanent block on the toggle.
+          setPushNote(detail || "Couldn't reach your browser's push service.");
+        } else {
+          setPushBlocked("This browser doesn't support push notifications.");
+        }
+      } else {
+        await disablePush();
+        setPushOn(false);
+        setPushNote("Push notifications turned off.");
+      }
+    } catch (err: any) {
+      setPushNote(err.detail || err.message || "Couldn't update notifications");
+    } finally {
+      setPushBusy(false);
+    }
+  }, []);
+
+  const handleTestPush = useCallback(async () => {
+    setPushBusy(true);
+    setPushNote("");
+    try {
+      const report = await sendTestPush();
+      setPushNote(
+        report.sent > 0
+          ? `Test knock sent to ${report.sent} device${report.sent === 1 ? "" : "s"}.`
+          : report.skipped_reason || "Couldn't send a test knock."
+      );
+    } catch (err: any) {
+      setPushNote(err.detail || err.message || "Couldn't send a test knock");
+    } finally {
+      setPushBusy(false);
+    }
   }, []);
 
   const handleSliderChange = useCallback(async (value: number) => {
@@ -128,13 +203,38 @@ export default function ProfilePage() {
       </div>
 
       {/* Notifications */}
-      <div className="bg-white rounded-xl border border-gray-200 p-4">
-        <h2 className="font-semibold text-gray-900 mb-3">Notifications</h2>
-        <label className="flex items-center justify-between">
-          <span className="text-sm text-gray-700">Mute all knocks</span>
-          <input type="checkbox" checked={muted} onChange={(e) => setMuted(e.target.checked)}
-            className="w-4 h-4 text-knock-600 rounded" />
+      <div className="bg-white rounded-xl border border-gray-200 p-4 space-y-3">
+        <h2 className="font-semibold text-gray-900">Notifications</h2>
+        <label className="flex items-center justify-between gap-3">
+          <span>
+            <span className="block text-sm text-gray-700">Push knocks to this device</span>
+            <span className="block text-xs text-gray-500">
+              Get knocked even when Knock Knock isn&apos;t open.
+            </span>
+          </span>
+          <input
+            type="checkbox"
+            checked={pushOn}
+            disabled={pushBusy || Boolean(pushBlocked)}
+            onChange={(e) => handleTogglePush(e.target.checked)}
+            className="w-4 h-4 text-knock-600 rounded disabled:opacity-40"
+          />
         </label>
+
+        {pushBlocked && (
+          <p className="text-xs text-amber-700 bg-amber-50 rounded-lg p-2">{pushBlocked}</p>
+        )}
+        {pushNote && <p className="text-xs text-gray-500">{pushNote}</p>}
+
+        {pushOn && !pushBlocked && (
+          <Button
+            variant="secondary"
+            size="sm"
+            label={pushBusy ? "Sending..." : "Send a test knock"}
+            onClick={handleTestPush}
+            disabled={pushBusy}
+          />
+        )}
       </div>
 
       {/* Upgrade */}

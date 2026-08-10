@@ -73,6 +73,7 @@ Or visit the frontend at `http://localhost:3000` and sign up.
 | Maps | Leaflet (client-side, no API key) | 1.9 |
 | Data | SQLite / Census Bureau ACS API | — |
 | Auth | HMAC-signed bearer tokens (stdlib, no deps) | — |
+| Push | Web Push / VAPID via `pywebpush` (optional extra) | 1.14+ |
 
 ## Project Structure
 
@@ -93,6 +94,7 @@ knock_knock/
 ├── frontend/         # Next.js monorepo (Turborepo)
 │   ├── packages/
 │   │   ├── app/      # Next.js app (11 pages, incl. /portal for event owners)
+│   │   │             #   public/sw.js — Web Push service worker
 │   │   └── shared/   # Shared types, API client, UI components
 │   ├── package.json
 │   └── turbo.json
@@ -136,6 +138,45 @@ There are two token kinds, and they are not interchangeable: **user** tokens
 |----------|---------|
 | `KNOCK_SECRET` | HMAC signing secret. If unset, an ephemeral per-process secret is generated and every token is invalidated on restart. **Set this in production.** |
 | `KNOCK_ADMIN_SECRET` | When set, `/api/admin/*` requires a matching `X-Admin-Secret` header. When unset the admin routes stay open (so the quick-start below works) and the server logs a warning at startup. |
+| `KNOCK_VAPID_PUBLIC_KEY` / `KNOCK_VAPID_PRIVATE_KEY` | VAPID keypair for Web Push. Generate with `python -m knock_knock.delivery.webpush`. |
+| `KNOCK_VAPID_SUBJECT` | Contact URI the push service can reach on abuse, e.g. `mailto:you@example.com`. |
+
+## Push Notifications
+
+Knocks can arrive as real OS notifications while the app is closed.
+
+```bash
+pip install -e ".[push]"
+python -m knock_knock.delivery.webpush     # prints the env vars to export
+```
+
+Then open **Profile → Notifications** and turn on "Push knocks to this device".
+Without the extra installed or the keys set, push reports itself unavailable
+and everything else keeps working unchanged — the feed simply stays poll-based.
+
+**A push needs something to trigger it.** Knock evaluation normally runs when
+the client posts its location, which stops the moment the app closes — exactly
+when a notification is the only way to reach someone. So the server remembers
+each user's last known position and `POST /api/admin/sweep` re-evaluates
+everyone seen recently who has a push subscription. Point a scheduler at it:
+
+```bash
+*/15 * * * * curl -fsS -X POST http://127.0.0.1:8000/api/admin/sweep \
+  -H "X-Admin-Secret: $KNOCK_ADMIN_SECRET"
+```
+
+The same cooldown, quiet-hours and scoring rules apply as on the live path, so
+a sweep cannot spam someone who was just knocked. Subscriptions that a browser
+has dropped come back as 404/410 and are pruned automatically.
+
+### Push (`/api/push`)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/public-key` | — | VAPID public key + whether push is configured |
+| GET | `/status` | U | Whether push is available and how many devices are registered |
+| POST | `/subscribe` | U | Register a browser PushSubscription |
+| POST | `/unsubscribe` | U | Drop one endpoint, or all of yours when omitted |
+| POST | `/test` | U | Send a test notification to your own devices |
 
 ## API Routes
 
@@ -181,6 +222,7 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 | POST | `/api/admin/rebuild-clusters` | A | Rebuild demographic clusters |
 | POST | `/api/admin/import-census` | A | Import live ACS tracts (default: California) |
 | POST | `/api/admin/seed` | A | Seed demo users + events `{"user_count":5,"event_count":8}` |
+| POST | `/api/admin/sweep` | A | Evaluate recently-seen subscribed users and push their knocks |
 
 ## How the Consensus Engine Works
 

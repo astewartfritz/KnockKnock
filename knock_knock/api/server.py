@@ -8,12 +8,13 @@ from pydantic import BaseModel, Field
 
 from knock_knock.api.auth import admin_is_open, require_admin, require_user
 
-from knock_knock.core.store import UserStore, TractStore, EventStore, KnockStore
+from knock_knock.core.store import UserStore, TractStore, EventStore, KnockStore, PushStore
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.delivery.push import KnockDeliverer
+from knock_knock.delivery import PushNotifier, webpush
 from knock_knock.trigger.location import LocationEngine, KnockScheduler
 from knock_knock.core.rl import FeedbackTrainer
-from knock_knock.api.routes import signup, events, knocks
+from knock_knock.api.routes import signup, events, knocks, push
 from knock_knock.api.middleware.geo import LocationUpdateMiddleware
 
 logger = logging.getLogger("knock_knock")
@@ -50,17 +51,21 @@ def create_app(data_dir: str = "data") -> FastAPI:
     tract_store = TractStore(db_path=db_path)
     event_store = EventStore(db_path=db_path)
     knock_store = KnockStore(db_path=db_path)
+    push_store = PushStore(db_path=db_path)
 
     matcher = ClusterMatcher(user_store, tract_store)
     deliverer = KnockDeliverer(knock_store)
     location_engine = LocationEngine(knock_store)
     scheduler = KnockScheduler(location_engine)
     trainer = FeedbackTrainer(user_store, matcher)
+    notifier = PushNotifier(push_store)
 
     logger.info("Knock Knock v0.2.0 starting")
     logger.info(f"Data dir: {os.path.abspath(data_dir)}")
     logger.info(f"Database: {os.path.abspath(db_path)}")
     logger.info(f"CORS origins: {origins}")
+    if not webpush.push_available():
+        logger.info(f"Web Push disabled: {webpush.unavailable_reason()}")
     if admin_is_open():
         logger.warning(
             "KNOCK_ADMIN_SECRET is not set — /api/admin/* endpoints are UNAUTHENTICATED. "
@@ -83,33 +88,37 @@ def create_app(data_dir: str = "data") -> FastAPI:
     signup.init_stores(user_store, tract_store)
     events.init_store(event_store)
     knocks.init(user_store, event_store, matcher, deliverer, location_engine, scheduler, trainer)
+    push.init(push_store, notifier)
 
     app.include_router(signup.router)
     app.include_router(events.router)
     app.include_router(knocks.router)
+    app.include_router(push.router)
     app.add_middleware(LocationUpdateMiddleware)
 
-    @app.post("/api/location/update")
-    async def update_location(
-        body: LocationUpdateRequest, user_id: str = Depends(require_user)
-    ):
+    def _evaluate_and_dispatch(user, lat: float, lng: float, notify: bool) -> dict:
+        """
+        Score nearby events for a user, dispatch the ones worth knocking on,
+        and optionally push them.
+
+        Shared by the live location update and the background sweep so both
+        paths apply identical scheduling, scoring and cooldown rules.
+        """
         from knock_knock.core.engine.scorer import score_knock
         from knock_knock.core.engine.slider import safe_bet_threshold
 
-        user = user_store.get(user_id)
-        if not user:
-            raise HTTPException(status_code=404, detail="User not found")
-
+        user_id = user.id
         active_events = event_store.list_active(limit=200)
         cluster = matcher.match_user(user)
 
         nearby = location_engine.get_nearby_events(
-            body.lat, body.lng, active_events, user,
+            lat, lng, active_events, user,
             max_distance_miles=user.preferences.max_range_miles,
         )
 
         live_knocks = []
         suppressed = 0
+        pushed = 0
         for event, distance in nearby:
             # This is the proactive path — an unprompted knock — so it honours
             # the user's quiet hours and active days. A manual refresh via
@@ -140,6 +149,12 @@ def create_app(data_dir: str = "data") -> FastAPI:
             location_engine.set_cooldown(user_id, event.id)
             event_store.increment_knock(event.id)
 
+            if notify:
+                # Push is best-effort: a knock is already recorded, so a push
+                # service being down must not fail the request.
+                report = notifier.notify_knock(knock, event)
+                pushed += report.sent
+
             live_knocks.append({
                 "knock_id": knock.id,
                 # Without event_id a client that receives a knock has no way to
@@ -157,8 +172,22 @@ def create_app(data_dir: str = "data") -> FastAPI:
             "knocks": live_knocks[:3],
             "evaluated": len(nearby),
             "suppressed_by_schedule": suppressed,
+            "pushed": pushed,
             "cluster_id": cluster.id if cluster else None,
         }
+
+    @app.post("/api/location/update")
+    async def update_location(
+        body: LocationUpdateRequest, user_id: str = Depends(require_user)
+    ):
+        user = user_store.get(user_id)
+        if not user:
+            raise HTTPException(status_code=404, detail="User not found")
+
+        # Remembered so the sweep can still reach this user once the app is
+        # closed and no more location updates are arriving.
+        push_store.record_location(user_id, body.lat, body.lng)
+        return _evaluate_and_dispatch(user, body.lat, body.lng, notify=True)
 
     @app.get("/api/health")
     async def health():
@@ -194,6 +223,39 @@ def create_app(data_dir: str = "data") -> FastAPI:
             return {"tracts_imported": count, "state": state_fips}
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
+
+    @app.post("/api/admin/sweep", dependencies=[Depends(require_admin)])
+    async def sweep(within_hours: int = 24):
+        """
+        Evaluate every recently-seen, push-subscribed user and knock on the
+        ones near something worth surfacing.
+
+        This is what makes push genuinely proactive. Knock evaluation is
+        otherwise driven entirely by the client posting its location, which
+        stops the moment the app is closed — exactly when a push notification
+        is the only way to reach someone. Point a scheduler at this endpoint.
+        """
+        locations = push_store.recent_locations(within_seconds=within_hours * 3600)
+        subscribed = set(push_store.subscribed_user_ids())
+
+        swept = knocked = pushed = 0
+        for user_id in subscribed & locations.keys():
+            user = user_store.get(user_id)
+            if not user:
+                continue
+            lat, lng = locations[user_id]
+            result = _evaluate_and_dispatch(user, lat, lng, notify=True)
+            swept += 1
+            knocked += len(result["knocks"])
+            pushed += result["pushed"]
+
+        return {
+            "users_swept": swept,
+            "candidates": len(subscribed & locations.keys()),
+            "knocks_dispatched": knocked,
+            "pushes_sent": pushed,
+            "push_available": webpush.push_available(),
+        }
 
     @app.post("/api/admin/seed", dependencies=[Depends(require_admin)])
     async def seed_data(body: SeedRequest):
