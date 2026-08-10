@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signupTier1 } from "@knock/shared";
 import { Button } from "@knock/shared";
+import { setUserId } from "../../../lib/session";
 
 export default function Tier1Page() {
   const router = useRouter();
@@ -17,7 +18,7 @@ export default function Tier1Page() {
     setError("");
     try {
       const result = await signupTier1(email, zip);
-      localStorage.setItem("knock_user_id", result.user_id);
+      setUserId(result.user_id);
       router.push("/feed");
     } catch (err: any) {
       setError(err.detail || err.message || "Signup failed");

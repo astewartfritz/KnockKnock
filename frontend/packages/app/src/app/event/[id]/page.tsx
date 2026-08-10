@@ -4,7 +4,7 @@ import { useParams, useRouter } from "next/navigation";
 import { Button, MapView, LoadingSpinner, EmptyState, getEvent } from "@knock/shared";
 import type { KnockEvent } from "@knock/shared";
 import { dispatchFeedback } from "../../../lib/knockActions";
-import { getUserId } from "../../../lib/session";
+import { isSignedIn } from "../../../lib/session";
 
 const FALLBACK_CENTER: [number, number] = [34.0522, -118.2437];
 
@@ -34,7 +34,7 @@ export default function EventDetailPage() {
   }, [eventId]);
 
   const handleSave = useCallback(async () => {
-    if (!getUserId()) {
+    if (!isSignedIn()) {
       router.push("/signup");
       return;
     }
@@ -49,7 +49,7 @@ export default function EventDetailPage() {
   }, [eventId, router]);
 
   const handleNotForMe = useCallback(async () => {
-    if (getUserId()) {
+    if (isSignedIn()) {
       try {
         await dispatchFeedback(eventId, "not_interested");
       } catch {

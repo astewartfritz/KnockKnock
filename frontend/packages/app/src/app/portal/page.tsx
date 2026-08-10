@@ -1,9 +1,9 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { Button, Badge, LoadingSpinner, EmptyState, listEvents, deactivateEvent } from "@knock/shared";
+import { Button, Badge, LoadingSpinner, EmptyState, claimOwner, listMyEvents, deactivateEvent } from "@knock/shared";
 import type { KnockEvent } from "@knock/shared";
-import { getOwnerId, setOwnerId, clearOwnerId } from "../../lib/ownerSession";
+import { getOwnerId, setOwnerId, clearOwnerId, isOwner } from "../../lib/ownerSession";
 
 export default function PortalPage() {
   const [ownerId, setOwnerIdState] = useState<string | null>(null);
@@ -13,29 +13,37 @@ export default function PortalPage() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    setOwnerIdState(getOwnerId());
+    // Only treat the stored id as claimed if we also hold its owner token.
+    if (isOwner()) setOwnerIdState(getOwnerId());
   }, []);
 
-  const loadEvents = useCallback((id: string) => {
+  const loadEvents = useCallback(() => {
     setLoading(true);
     setError("");
-    listEvents(undefined, id)
+    listMyEvents()
       .then((result) => setEvents(result.events))
       .catch((err: any) => setError(err.detail || err.message || "Couldn't load your events"))
       .finally(() => setLoading(false));
   }, []);
 
   useEffect(() => {
-    if (ownerId) loadEvents(ownerId);
+    if (ownerId) loadEvents();
     else setLoading(false);
   }, [ownerId, loadEvents]);
 
-  const handleClaim = (e: React.FormEvent) => {
+  const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     const id = ownerInput.trim();
     if (!id) return;
-    setOwnerId(id);
-    setOwnerIdState(id);
+    setError("");
+    try {
+      // Exchanges the owner id for a signed token that scopes every write.
+      const result = await claimOwner(id);
+      setOwnerId(result.owner_id);
+      setOwnerIdState(result.owner_id);
+    } catch (err: any) {
+      setError(err.detail || err.message || "Couldn't claim that owner ID");
+    }
   };
 
   const handleSwitch = () => {

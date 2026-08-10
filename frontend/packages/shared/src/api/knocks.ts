@@ -28,29 +28,27 @@ interface KnockHistoryResult {
   count: number;
 }
 
-export function evaluateKnocks(userId: string, lat: number, lng: number) {
-  return apiPost<EvaluateResult>("/api/knocks/evaluate", {
-    user_id: userId,
-    lat,
-    lng,
-  });
+// The caller is identified by their bearer token, so no user_id is sent.
+export function evaluateKnocks(lat: number, lng: number) {
+  return apiPost<EvaluateResult>("/api/knocks/evaluate", { lat, lng }, "user");
 }
 
-export function sendKnock(userId: string, eventId: string, triggeredBy = "manual") {
-  return apiPost<SendKnockResult>("/api/knocks/send", {
-    user_id: userId,
-    event_id: eventId,
-    triggered_by: triggeredBy,
-  });
+export function sendKnock(eventId: string, triggeredBy = "manual") {
+  return apiPost<SendKnockResult>(
+    "/api/knocks/send",
+    { event_id: eventId, triggered_by: triggeredBy },
+    "user"
+  );
 }
 
 export function submitFeedback(knockId: string, signal: FeedbackSignal) {
-  return apiPost<FeedbackResult>("/api/knocks/feedback", {
-    knock_id: knockId,
-    signal,
-  });
+  return apiPost<FeedbackResult>(
+    "/api/knocks/feedback",
+    { knock_id: knockId, signal },
+    "user"
+  );
 }
 
 export function getKnockHistory(userId: string, limit = 20) {
-  return apiGet<KnockHistoryResult>(`/api/knocks/history/${userId}`, { limit });
+  return apiGet<KnockHistoryResult>(`/api/knocks/history/${userId}`, { limit }, "user");
 }

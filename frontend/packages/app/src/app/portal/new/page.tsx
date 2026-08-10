@@ -3,7 +3,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button, GeoFenceDrawer, createEvent } from "@knock/shared";
 import type { GeoFence } from "@knock/shared";
-import { getOwnerId } from "../../../lib/ownerSession";
+import { isOwner } from "../../../lib/ownerSession";
 
 const CATEGORIES = [
   "food", "outdoors", "arts", "music", "sports",
@@ -24,11 +24,11 @@ export default function NewEventPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  const ownerId = getOwnerId();
+  const claimed = isOwner();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!ownerId) {
+    if (!claimed) {
       router.push("/portal");
       return;
     }
@@ -40,7 +40,6 @@ export default function NewEventPage() {
     setError("");
     try {
       await createEvent({
-        owner_id: ownerId,
         name,
         description,
         category,

@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { evaluateKnocks } from "@knock/shared";
 import type { ScoredKnock, FeedbackSignal } from "@knock/shared";
-import { getUserId } from "./session";
+import { isSignedIn } from "./session";
 import { getCurrentPosition } from "./geo";
 import { dispatchFeedback } from "./knockActions";
 
@@ -13,8 +13,7 @@ export function useLiveKnocks() {
   const [signedIn, setSignedIn] = useState(false);
 
   const refresh = useCallback(async () => {
-    const userId = getUserId();
-    if (!userId) {
+    if (!isSignedIn()) {
       setSignedIn(false);
       setLoading(false);
       return;
@@ -24,7 +23,7 @@ export function useLiveKnocks() {
     setError("");
     try {
       const [lat, lng] = await getCurrentPosition();
-      const result = await evaluateKnocks(userId, lat, lng);
+      const result = await evaluateKnocks(lat, lng);
       setKnocks(result.knocks);
     } catch (err: any) {
       setError(err.detail || err.message || "Couldn't load knocks");

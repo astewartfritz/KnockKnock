@@ -72,6 +72,7 @@ Or visit the frontend at `http://localhost:3000` and sign up.
 | Styling | Tailwind CSS | 3.4 |
 | Maps | Leaflet (client-side, no API key) | 1.9 |
 | Data | SQLite / Census Bureau ACS API | — |
+| Auth | HMAC-signed bearer tokens (stdlib, no deps) | — |
 
 ## Project Structure
 
@@ -120,45 +121,80 @@ owner ID (no account needed) to create events and see their knock stats.
 | `/portal` | Owner Dashboard | List your events, knock/conversion stats, deactivate |
 | `/portal/new` | Create Event | Name, category, price, geo-fence drawer, tags |
 
+## Authentication
+
+Signup and owner-claim return a signed bearer token. Send it as
+`Authorization: Bearer <token>` on authenticated routes. The caller's identity
+always comes from the token — never from a `user_id` in the request body — so
+one account cannot read or act on another's data.
+
+There are two token kinds, and they are not interchangeable: **user** tokens
+(from `/api/signup/tier{1,2,3}`) and **owner** tokens (from
+`/api/events/claim`). Tokens expire after 30 days.
+
+| Variable | Purpose |
+|----------|---------|
+| `KNOCK_SECRET` | HMAC signing secret. If unset, an ephemeral per-process secret is generated and every token is invalidated on restart. **Set this in production.** |
+| `KNOCK_ADMIN_SECRET` | When set, `/api/admin/*` requires a matching `X-Admin-Secret` header. When unset the admin routes stay open (so the quick-start below works) and the server logs a warning at startup. |
+
 ## API Routes
 
+Auth column: — public · **U** user token · **O** owner token · **A** admin secret.
+
 ### Signup (`/api/signup`)
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/tier1` | Email + ZIP → census-enriched profile |
-| POST | `/tier2` | Full preference quiz (7 fields) |
-| POST | `/tier3` | Hybrid census + quiz override |
-| GET | `/profile/{user_id}` | Get user profile |
-| PATCH | `/profile/{user_id}/slider` | Update serendipity slider |
-| PATCH | `/profile/{user_id}/preferences` | Update preference fields |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/tier1` | — | Email + ZIP → census-enriched profile, returns token |
+| POST | `/tier2` | — | Full preference quiz, returns token |
+| POST | `/tier3` | — | Hybrid census + quiz override, returns token |
+| GET | `/profile/{user_id}` | U | Get your own profile |
+| PATCH | `/profile/{user_id}/slider` | U | Update serendipity slider |
+| PATCH | `/profile/{user_id}/preferences` | U | Update preference fields |
 
 ### Events (`/api/events`)
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/create` | Create event with geo-fence polygon |
-| GET | `/list` | List active events (filter by category, owner) |
-| GET | `/{event_id}` | Get event detail |
-| POST | `/{event_id}/deactivate` | Deactivate an event |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/claim` | — | Claim an owner ID → owner token |
+| POST | `/create` | O | Create event with geo-fence polygon |
+| GET | `/list` | — | Public discovery listing of active events |
+| GET | `/mine` | O | Your own events, incl. inactive, with conversion stats |
+| GET | `/{event_id}` | — | Get event detail |
+| POST | `/{event_id}/deactivate` | O | Deactivate one of your events |
 
 ### Knocks (`/api/knocks`)
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/evaluate` | Score nearby events for a user |
-| POST | `/send` | Dispatch a knock |
-| POST | `/feedback` | Record feedback (went_liked / dismissed / etc.) |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/evaluate` | U | Score nearby events (manual refresh — ignores quiet hours) |
+| POST | `/send` | U | Dispatch a knock |
+| POST | `/feedback` | U | Record feedback on your own knock |
+| GET | `/history/{user_id}` | U | Your knock history |
 
 ### Location
-| Method | Path | Description |
-|--------|------|-------------|
-| POST | `/api/location/update` | Trigger geo-fence evaluation → returns scored knocks |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/api/location/update` | U | Proactive geo-fence evaluation → scored knocks. Honours active hours/days; rate-limited per caller. |
 
 ### Admin
-| Method | Path | Description |
-|--------|------|-------------|
-| GET | `/api/health` | Server status, counts, cluster confidence |
-| POST | `/api/admin/rebuild-clusters` | Rebuild demographic clusters |
-| POST | `/api/admin/import-census` | Import census tracts (default: California) |
-| POST | `/api/admin/seed` | Seed demo users + events `{"user_count":5,"event_count":8}` |
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| GET | `/api/health` | — | Server status, counts, cluster confidence |
+| POST | `/api/admin/rebuild-clusters` | A | Rebuild demographic clusters |
+| POST | `/api/admin/import-census` | A | Import live ACS tracts (default: California) |
+| POST | `/api/admin/seed` | A | Seed demo users + events `{"user_count":5,"event_count":8}` |
+
+## How the Consensus Engine Works
+
+1. **Census tracts** — a small ACS sample ships in `knock_knock/ingest/census_sample.json`
+   and loads automatically on first boot, so ZIP → tract enrichment works offline.
+   `POST /api/admin/import-census` replaces it with live Census Bureau data.
+2. **Clusters** — users are grouped by age bracket × income band (3 bands, so 18
+   possible groups). A group needs at least 3 members before it is treated as a
+   trustworthy consensus signal.
+3. **Scoring** — an event's precision score blends category/price/time/distance
+   fit, then gets a boost from how much the user's cluster likes that category.
+   The serendipity slider dials between that precision score and novelty.
+4. **Feedback** — saves, dismissals, and attendance train both the user's own
+   preferences and their cluster's category weights.
 
 ## Shared UI Components (`@knock/shared`)
 

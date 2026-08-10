@@ -1,4 +1,4 @@
-import { apiPost, apiGet } from "./client";
+import { apiPost, apiGet, setToken } from "./client";
 import type { KnockEvent } from "../types";
 
 interface CreateEventResult {
@@ -11,8 +11,20 @@ interface EventListResult {
   count: number;
 }
 
-export function createEvent(params: {
+interface ClaimOwnerResult {
   owner_id: string;
+  token: string;
+}
+
+/** Claim an owner identity and persist the token that scopes owner writes. */
+export function claimOwner(ownerId: string) {
+  return apiPost<ClaimOwnerResult>("/api/events/claim", { owner_id: ownerId }).then((result) => {
+    setToken("owner", result.token);
+    return result;
+  });
+}
+
+export function createEvent(params: {
   name: string;
   description?: string;
   category?: string;
@@ -30,14 +42,19 @@ export function createEvent(params: {
   image_url?: string;
   website?: string;
 }) {
-  return apiPost<CreateEventResult>("/api/events/create", params);
+  return apiPost<CreateEventResult>("/api/events/create", params, "owner");
 }
 
-export function listEvents(category?: string, ownerId?: string, limit = 50) {
+/** Public discovery listing of active events. */
+export function listEvents(category?: string, limit = 50) {
   const params: Record<string, string | number> = { limit };
   if (category) params.category = category;
-  if (ownerId) params.owner_id = ownerId;
   return apiGet<EventListResult>("/api/events/list", params);
+}
+
+/** The authenticated owner's own events, including inactive ones and stats. */
+export function listMyEvents() {
+  return apiGet<EventListResult>("/api/events/mine", undefined, "owner");
 }
 
 export function getEvent(eventId: string) {
@@ -45,5 +62,9 @@ export function getEvent(eventId: string) {
 }
 
 export function deactivateEvent(eventId: string) {
-  return apiPost<{ event_id: string; status: string }>(`/api/events/${eventId}/deactivate`);
+  return apiPost<{ event_id: string; status: string }>(
+    `/api/events/${eventId}/deactivate`,
+    undefined,
+    "owner"
+  );
 }

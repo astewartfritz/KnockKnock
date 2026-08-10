@@ -3,6 +3,7 @@ import React, { useState } from "react";
 import { useRouter } from "next/navigation";
 import { signupTier2 } from "@knock/shared";
 import { Button } from "@knock/shared";
+import { setUserId } from "../../../lib/session";
 
 const ALL_CATEGORIES = [
   "food", "outdoors", "arts", "music", "sports",
@@ -68,7 +69,7 @@ export default function Tier2Page() {
         max_range_miles: maxRange,
         has_kids: hasKids,
       });
-      localStorage.setItem("knock_user_id", result.user_id);
+      setUserId(result.user_id);
       router.push("/feed");
     } catch (err: any) {
       setError(err.detail || err.message || "Signup failed");

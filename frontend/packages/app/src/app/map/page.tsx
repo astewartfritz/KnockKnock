@@ -5,7 +5,7 @@ import { MapView, SerendipitySlider, LoadingSpinner, EmptyState, updateSlider } 
 import type { ScoredKnock } from "@knock/shared";
 import { BottomNav } from "../../components/BottomNav";
 import { useLiveKnocks } from "../../lib/useLiveKnocks";
-import { getUserId } from "../../lib/session";
+import { getUserId, isSignedIn } from "../../lib/session";
 
 const DEMO_KNOCKS: ScoredKnock[] = [
   { event_id: "1", event_name: "Joe's Pizza", category: "food", distance_miles: 0.3, score: 0.92, precision: 0.88, explain: "People like you love this" },
