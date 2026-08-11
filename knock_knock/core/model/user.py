@@ -88,6 +88,8 @@ class UserProfile:
     zip_code: str = ""
     census_tract_id: str = ""
     signup_tier: SignupTier = SignupTier.TIER_1
+    # Set the first time someone opens a sign-in link sent to this address.
+    email_verified: bool = False
 
     # Demographics
     age_bracket: str = ""           # DemographicBracket value
@@ -114,6 +116,7 @@ class UserProfile:
             "zip_code": self.zip_code,
             "census_tract_id": self.census_tract_id,
             "signup_tier": self.signup_tier.value,
+            "email_verified": self.email_verified,
             "age_bracket": self.age_bracket,
             "income_tier": self.income_tier,
             "family_status": self.family_status,
@@ -146,6 +149,7 @@ class UserProfile:
             zip_code=data.get("zip_code", ""),
             census_tract_id=data.get("census_tract_id", ""),
             signup_tier=SignupTier(data.get("signup_tier", "tier_1")),
+            email_verified=bool(data.get("email_verified", False)),
             age_bracket=data.get("age_bracket", ""),
             income_tier=data.get("income_tier", 0),
             family_status=data.get("family_status", ""),

@@ -7,6 +7,11 @@ import { BottomNav } from "../../components/BottomNav";
 import { getUserId, clearUserId } from "../../lib/session";
 import { enablePush, disablePush, pushSupported, currentSubscription } from "../../lib/push";
 
+// The API explains the gap in operator terms (env vars, a setup command),
+// which belongs in the server log rather than in front of a person looking at
+// their own profile.
+const PUSH_UNAVAILABLE = "Push notifications aren't switched on for this server yet.";
+
 export default function ProfilePage() {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -49,7 +54,7 @@ export default function ProfilePage() {
       .catch(() => setPushOn(false));
     getPushStatus()
       .then((s) => {
-        if (!s.available) setPushBlocked(s.reason || "Push is not configured on the server.");
+        if (!s.available) setPushBlocked(PUSH_UNAVAILABLE);
       })
       .catch(() => {});
   }, []);
@@ -66,7 +71,7 @@ export default function ProfilePage() {
         } else if (status === "denied") {
           setPushBlocked("Notifications are blocked in your browser settings.");
         } else if (status === "unconfigured") {
-          setPushBlocked(detail || "Push is not configured on the server.");
+          setPushBlocked(PUSH_UNAVAILABLE);
         } else if (status === "unreachable") {
           // Transient, so surface it as a retryable note rather than a
           // permanent block on the toggle.
@@ -115,6 +120,13 @@ export default function ProfilePage() {
     }
   }, []);
 
+  const handleSignOut = () => {
+    // Only clears this device. The account stays, and a sign-in link brings
+    // it back — which is the whole point of having a way back in.
+    clearUserId();
+    window.open("/login", "_self");
+  };
+
   const handleDelete = () => {
     if (confirm("Delete your profile and all data?")) {
       clearUserId();
@@ -132,11 +144,16 @@ export default function ProfilePage() {
         <div className="text-4xl">👤</div>
         <h1 className="text-xl font-bold text-gray-900">You're not signed in</h1>
         <p className="text-sm text-gray-500 max-w-xs mx-auto">
-          Sign up to save preferences and get personalized knocks.
+          Sign in to pick up your knocks, or sign up if you&apos;re new.
         </p>
-        <Link href="/signup">
-          <Button variant="primary" label="Sign Up" />
-        </Link>
+        <div className="flex flex-col items-center gap-2">
+          <Link href="/login">
+            <Button variant="primary" label="Sign In" />
+          </Link>
+          <Link href="/signup" className="text-sm text-knock-600 hover:text-knock-700 underline">
+            Create an account
+          </Link>
+        </div>
         <BottomNav />
       </div>
     );
@@ -156,6 +173,11 @@ export default function ProfilePage() {
         <p className="font-semibold text-lg">{profile.email}</p>
         <p className="text-sm text-white/80 capitalize">
           {profile.signup_tier.replace("_", " ")} · {profile.zip_code}
+        </p>
+        <p className="text-xs text-white/70 mt-2">
+          {profile.email_verified
+            ? "✓ Email verified — you can sign in on any device"
+            : "Email not verified yet. Sign in with an emailed link to confirm it."}
         </p>
       </div>
 
@@ -252,6 +274,13 @@ export default function ProfilePage() {
       <Link href="/portal" className="block w-full py-3 text-center text-sm text-knock-600 hover:text-knock-700 border border-knock-200 rounded-xl hover:bg-knock-50 transition-colors">
         I run an event or business →
       </Link>
+
+      <button
+        onClick={handleSignOut}
+        className="w-full py-3 text-center text-sm text-gray-600 hover:text-gray-900 border border-gray-200 rounded-xl hover:bg-gray-50 transition-colors"
+      >
+        Sign Out
+      </button>
 
       {/* Danger */}
       <button onClick={handleDelete}

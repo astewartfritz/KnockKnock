@@ -58,6 +58,12 @@ export default function SignupPage() {
       <Link href="/feed" className="block text-center text-sm text-gray-500 hover:text-gray-700">
         Skip — see what&apos;s nearby
       </Link>
+      <p className="text-center text-sm text-gray-500">
+        Already have an account?{" "}
+        <Link href="/login" className="text-knock-600 hover:text-knock-700 underline">
+          Sign in
+        </Link>
+      </p>
     </div>
   );
 }

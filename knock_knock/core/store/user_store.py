@@ -39,6 +39,7 @@ class UserStore:
                 zip_code TEXT,
                 census_tract_id TEXT,
                 signup_tier TEXT,
+                email_verified INTEGER DEFAULT 0,
                 age_bracket TEXT,
                 income_tier INTEGER,
                 family_status TEXT,
@@ -58,6 +59,11 @@ class UserStore:
                 PRIMARY KEY (zip_code, tract_id)
             )
         """)
+        # Added after the table shipped, so bring existing databases forward
+        # rather than requiring a wipe.
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(users)")}
+        if "email_verified" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN email_verified INTEGER DEFAULT 0")
         conn.commit()
         conn.close()
 
@@ -65,13 +71,14 @@ class UserStore:
         self._conn.execute("""
             INSERT OR REPLACE INTO users
             (id, email, zip_code, census_tract_id, signup_tier,
-             age_bracket, income_tier, family_status, preferences,
+             email_verified, age_bracket, income_tier, family_status, preferences,
              serendipity_slider, census, knocked_recently, feedback_count,
              created_at, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """, (
             user.id, user.email, user.zip_code, user.census_tract_id,
-            user.signup_tier.value, user.age_bracket, user.income_tier,
+            user.signup_tier.value, 1 if user.email_verified else 0,
+            user.age_bracket, user.income_tier,
             user.family_status, json.dumps(user.preferences.__dict__),
             user.serendipity_slider,
             json.dumps(user.census.to_dict()) if user.census else None,
@@ -153,6 +160,7 @@ class UserStore:
             zip_code=data["zip_code"],
             census_tract_id=data["census_tract_id"],
             signup_tier=data["signup_tier"],
+            email_verified=bool(data.get("email_verified", 0)),
             age_bracket=data["age_bracket"],
             income_tier=data["income_tier"],
             family_status=data["family_status"],

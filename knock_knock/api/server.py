@@ -8,13 +8,15 @@ from pydantic import BaseModel, Field
 
 from knock_knock.api.auth import admin_is_open, require_admin, require_user
 
-from knock_knock.core.store import UserStore, TractStore, EventStore, KnockStore, PushStore
+from knock_knock.core.store import (
+    UserStore, TractStore, EventStore, KnockStore, PushStore, LoginTokenStore,
+)
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.delivery.push import KnockDeliverer
-from knock_knock.delivery import PushNotifier, webpush
+from knock_knock.delivery import PushNotifier, webpush, mailer
 from knock_knock.trigger.location import LocationEngine, KnockScheduler
 from knock_knock.core.rl import FeedbackTrainer
-from knock_knock.api.routes import signup, events, knocks, push
+from knock_knock.api.routes import signup, events, knocks, push, auth as auth_routes
 from knock_knock.api.middleware.geo import LocationUpdateMiddleware
 
 logger = logging.getLogger("knock_knock")
@@ -52,6 +54,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
     event_store = EventStore(db_path=db_path)
     knock_store = KnockStore(db_path=db_path)
     push_store = PushStore(db_path=db_path)
+    login_store = LoginTokenStore(db_path=db_path)
 
     matcher = ClusterMatcher(user_store, tract_store, knock_store)
     deliverer = KnockDeliverer(knock_store)
@@ -66,6 +69,8 @@ def create_app(data_dir: str = "data") -> FastAPI:
     logger.info(f"CORS origins: {origins}")
     if not webpush.push_available():
         logger.info(f"Web Push disabled: {webpush.unavailable_reason()}")
+    if not mailer.smtp_configured():
+        logger.warning(mailer.unavailable_reason())
     if admin_is_open():
         logger.warning(
             "KNOCK_ADMIN_SECRET is not set — /api/admin/* endpoints are UNAUTHENTICATED. "
@@ -89,11 +94,13 @@ def create_app(data_dir: str = "data") -> FastAPI:
     events.init_store(event_store)
     knocks.init(user_store, event_store, matcher, deliverer, location_engine, scheduler, trainer)
     push.init(push_store, notifier)
+    auth_routes.init(user_store, login_store)
 
     app.include_router(signup.router)
     app.include_router(events.router)
     app.include_router(knocks.router)
     app.include_router(push.router)
+    app.include_router(auth_routes.router)
     app.add_middleware(LocationUpdateMiddleware)
 
     def _evaluate_and_dispatch(user, lat: float, lng: float, notify: bool) -> dict:

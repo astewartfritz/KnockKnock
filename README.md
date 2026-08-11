@@ -117,6 +117,8 @@ owner ID (no account needed) to create events and see their knock stats.
 | Route | Page | Description |
 |-------|------|-------------|
 | `/` | Welcome | Landing with Get Started / See Nearby |
+| `/login` | Sign In | Request a sign-in link by email |
+| `/auth/verify` | Verify | Redeems the link and signs you in |
 | `/signup` | Signup | Tier selector (Fast Start / Full Control / Best of Both) |
 | `/signup/tier1` | Tier 1 | Email + ZIP, census enrichment |
 | `/signup/tier2` | Tier 2 | 4-step quiz (profile → interests → style → confirm) |
@@ -130,7 +132,36 @@ owner ID (no account needed) to create events and see their knock stats.
 
 ## Authentication
 
-Signup and owner-claim return a signed bearer token. Send it as
+### Signing in
+
+There are no passwords. `POST /api/auth/request-link` emails a single-use link
+that expires in 15 minutes; opening it signs you in on that device and marks
+the address verified. That is what makes an account recoverable — before it
+existed, the token in a browser's local storage was the only handle anyone had
+on their account, so clearing site data orphaned it permanently.
+
+A few properties are deliberate:
+
+- The request endpoint answers identically whether or not the address is
+  registered, so it can't be used to find out who has an account.
+- Links are redeemed by `POST`, not by loading the URL, because mail scanners
+  and browser prefetchers follow links — a token spent on that `GET` would be
+  gone before the recipient clicked.
+- Only a hash of each token is stored, asking for a new link invalidates any
+  outstanding one, and requests are rate limited per address and per client.
+- The link is never returned in an API response. With no SMTP configured it is
+  written to the server log instead, which keeps local development workable.
+
+| Variable | Purpose |
+|----------|---------|
+| `KNOCK_SMTP_HOST` | SMTP server. Unset means sign-in links are logged, not emailed. |
+| `KNOCK_SMTP_PORT` / `KNOCK_SMTP_USER` / `KNOCK_SMTP_PASSWORD` / `KNOCK_SMTP_TLS` | Standard SMTP settings; TLS is on unless set to `false`. |
+| `KNOCK_MAIL_FROM` | From address on outbound mail. |
+| `KNOCK_APP_URL` | Base URL that sign-in links point at (default `http://localhost:3000`). |
+
+### Tokens
+
+Signup, sign-in and owner-claim return a signed bearer token. Send it as
 `Authorization: Bearer <token>` on authenticated routes. The caller's identity
 always comes from the token — never from a `user_id` in the request body — so
 one account cannot read or act on another's data.
@@ -173,6 +204,14 @@ everyone seen recently who has a push subscription. Point a scheduler at it:
 The same cooldown, quiet-hours and scoring rules apply as on the live path, so
 a sweep cannot spam someone who was just knocked. Subscriptions that a browser
 has dropped come back as 404/410 and are pruned automatically.
+
+### Auth (`/api/auth`)
+| Method | Path | Auth | Description |
+|--------|------|------|-------------|
+| POST | `/request-link` | — | Email a single-use sign-in link |
+| POST | `/verify` | — | Redeem a link, returning a session token |
+| GET | `/me` | U | Who the current session belongs to |
+| GET | `/status` | — | Whether sign-in emails will actually be delivered |
 
 ### Push (`/api/push`)
 | Method | Path | Auth | Description |

@@ -30,6 +30,12 @@ export default function WelcomePage() {
         >
           See What&apos;s Nearby
         </Link>
+        <Link
+          href="/login"
+          className="block w-full py-2 text-center text-sm text-gray-500 hover:text-gray-700"
+        >
+          Already have an account? Sign in
+        </Link>
       </div>
 
       <div className="grid grid-cols-3 gap-4 w-full text-center">

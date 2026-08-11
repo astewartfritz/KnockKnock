@@ -55,7 +55,7 @@ export default function FeedPage() {
             Profile
           </Link>
           {!signedIn && (
-            <Link href="/signup" className="text-sm text-knock-600 font-medium hover:text-knock-700">
+            <Link href="/login" className="text-sm text-knock-600 font-medium hover:text-knock-700">
               Sign In
             </Link>
           )}

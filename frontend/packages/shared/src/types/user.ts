@@ -30,6 +30,7 @@ export interface UserProfile {
   zip_code: string;
   census_tract_id: string;
   signup_tier: SignupTier;
+  email_verified: boolean;
   age_bracket: string;
   income_tier: number;
   family_status: string;
