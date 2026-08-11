@@ -30,13 +30,24 @@ The UI starts at `http://localhost:3000`.
 ### Tests
 
 ```bash
-pip install -e ".[dev]"
+pip install -e ".[dev]"   # backend
 pytest
+
+cd frontend               # frontend
+npm test
 ```
 
-The suite in `tests/` covers the JSON API contract end-to-end (signup
-tiers, event creation, the geo-fence middleware, and the full
-seed → evaluate → send → feedback knock flow).
+The backend suite in `tests/` covers the JSON API contract end-to-end: signup
+tiers, sign-in links, business-name claims, event lifecycle, the geo-fence
+middleware, cluster memory across a restart, and the full
+seed → evaluate → send → feedback knock flow.
+
+The frontend suite runs on Vitest and concentrates on the parts where a
+mistake is expensive or invisible — which bearer token is attached to which
+call, what the client puts in a request body, the signed-in and claimed gates,
+and the two bugs whose whole symptom was that nothing appeared to happen (a
+slider that saved without re-scoring, and a push subscription that hung rather
+than failing).
 
 ### Seed Demo Data
 
@@ -73,6 +84,7 @@ Or visit the frontend at `http://localhost:3000` and sign up.
 | Maps | Leaflet (client-side, no API key) | 1.9 |
 | Data | SQLite / Census Bureau ACS API | — |
 | Auth | HMAC-signed bearer tokens (stdlib, no deps) | — |
+| Tests | pytest / Vitest + Testing Library | — |
 | Push | Web Push / VAPID via `pywebpush` (optional extra) | 1.14+ |
 
 ## Project Structure

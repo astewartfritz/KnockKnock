@@ -9,11 +9,21 @@
     "build": "turbo run build",
     "lint": "turbo run lint",
     "clean": "turbo run clean",
-    "generate-api": "npx openapi-typescript http://localhost:8000/openapi.json -o packages/shared/src/api/generated.ts"
+    "generate-api": "npx openapi-typescript http://localhost:8000/openapi.json -o packages/shared/src/api/generated.ts",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^7.0.1",
+    "@testing-library/react": "^16.3.2",
+    "@testing-library/user-event": "^14.6.3",
+    "@vitejs/plugin-react": "^6.0.5",
+    "jsdom": "^30.0.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
     "turbo": "^2.0.0",
-    "typescript": "^5.9.0"
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.7"
   },
   "packageManager": "npm@10.8.0",
   "engines": {
