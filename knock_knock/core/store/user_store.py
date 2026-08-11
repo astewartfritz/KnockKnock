@@ -119,6 +119,17 @@ class UserStore:
         )
         self._conn.commit()
 
+    def mapped_zip_count(self) -> int:
+        """
+        How many distinct ZIPs can currently be resolved to a census tract.
+
+        Surfaced in /api/health because a zero here is the difference between
+        census enrichment working and silently doing nothing for every signup.
+        """
+        return self._conn.execute(
+            "SELECT COUNT(DISTINCT zip_code) FROM zip_to_tract"
+        ).fetchone()[0]
+
     def tract_for_zip(self, zip_code: str) -> list[str]:
         rows = self._conn.execute(
             "SELECT tract_id FROM zip_to_tract WHERE zip_code = ?", (zip_code,)

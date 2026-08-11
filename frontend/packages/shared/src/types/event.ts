@@ -30,6 +30,7 @@ export interface KnockEvent {
   knock_count: number;
   conversion_count: number;
   is_active: boolean;
+  is_expired: boolean;
   created_at: string;
   updated_at: string;
 }

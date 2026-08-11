@@ -1,11 +1,11 @@
 "use client";
 import React, { useState, useCallback } from "react";
 import Link from "next/link";
-import { MapView, SerendipitySlider, LoadingSpinner, EmptyState, updateSlider } from "@knock/shared";
+import { MapView, SerendipitySlider, LoadingSpinner, EmptyState } from "@knock/shared";
 import type { ScoredKnock } from "@knock/shared";
 import { BottomNav } from "../../components/BottomNav";
 import { useLiveKnocks } from "../../lib/useLiveKnocks";
-import { getUserId, isSignedIn } from "../../lib/session";
+import { useSerendipity } from "../../lib/useSerendipity";
 
 const DEMO_KNOCKS: ScoredKnock[] = [
   { event_id: "1", event_name: "Joe's Pizza", category: "food", distance_miles: 0.3, score: 0.92, precision: 0.88, explain: "People like you love this" },
@@ -17,22 +17,10 @@ const DEMO_KNOCKS: ScoredKnock[] = [
 ];
 
 export default function MapPage() {
-  const { knocks, loading, error, signedIn } = useLiveKnocks();
-  const [slider, setSlider] = useState(0.3);
+  const { knocks, loading, error, signedIn, refresh } = useLiveKnocks();
+  const { value: slider, change: handleSliderChange } = useSerendipity(refresh);
 
   const displayKnocks = signedIn ? knocks : DEMO_KNOCKS;
-
-  const handleSliderChange = useCallback(async (value: number) => {
-    setSlider(value);
-    const userId = getUserId();
-    if (userId) {
-      try {
-        await updateSlider(userId, value);
-      } catch {
-        // non-fatal — slider still updates locally
-      }
-    }
-  }, []);
 
   const handleKnockTap = useCallback((eventId: string) => {
     window.open(`/event/${eventId}`, "_self");

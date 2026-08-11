@@ -102,6 +102,11 @@ knock_knock/
 └── README.md
 ```
 
+An event whose `time_end` has passed stops being knocked on and drops out of
+discovery, while a recurring one (`repeat` other than `none`/`once`) keeps
+running — that timestamp describes an occurrence, not the end of the series.
+Owners still see finished events in their own list, marked as such.
+
 The event-owner dashboard lives at `/portal` in the Next.js app (not a
 separate HTMX service) — it reuses the same API client and `GeoFenceDrawer`
 component as the rest of the frontend. Visit `/portal` and pick any
@@ -220,7 +225,8 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 |--------|------|------|-------------|
 | GET | `/api/health` | — | Server status, counts, cluster confidence |
 | POST | `/api/admin/rebuild-clusters` | A | Rebuild demographic clusters |
-| POST | `/api/admin/import-census` | A | Import live ACS tracts (default: California) |
+| POST | `/api/admin/import-census` | A | Import live ACS tracts (default: California); pass `crosswalk` to map ZIPs too |
+| POST | `/api/admin/import-crosswalk` | A | Load a ZIP-to-tract crosswalk from a path or URL |
 | POST | `/api/admin/seed` | A | Seed demo users + events `{"user_count":5,"event_count":8}` |
 | GET | `/api/admin/clusters` | A | Inspect each cluster and what it has learned |
 | POST | `/api/admin/sweep` | A | Evaluate recently-seen subscribed users and push their knocks |
@@ -230,6 +236,18 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 1. **Census tracts** — a small ACS sample ships in `knock_knock/ingest/census_sample.json`
    and loads automatically on first boot, so ZIP → tract enrichment works offline.
    `POST /api/admin/import-census` replaces it with live Census Bureau data.
+
+   Importing tracts is only half of it: signup starts from a ZIP, and nothing
+   in the tract data says which ZIPs a tract covers. Supply a ZIP-to-tract
+   crosswalk — the HUD USPS file, or any CSV with `ZIP` and `TRACT` columns —
+   or enrichment stays inert for every ZIP outside the bundled sample:
+
+   ```bash
+   curl -X POST "http://127.0.0.1:8000/api/admin/import-crosswalk?source=/path/to/ZIP_TRACT.csv"
+   ```
+
+   `GET /api/health` reports `mapped_zips`, so that gap is visible rather than
+   silent.
 2. **Clusters** — users are grouped by age bracket × income band (3 bands, so 18
    possible groups). A group needs at least 3 members before it is treated as a
    trustworthy consensus signal.

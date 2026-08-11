@@ -137,6 +137,7 @@ export default function PortalPage() {
                       <h3 className="font-semibold text-gray-900">{event.name}</h3>
                       <Badge text={event.category} color="indigo" />
                       {!event.is_active && <Badge text="inactive" color="gray" />}
+                      {event.is_expired && event.is_active && <Badge text="finished" color="amber" />}
                     </div>
                     <p className="text-sm text-gray-500 mt-0.5">{event.location_name || event.address || "No location set"}</p>
                   </div>
@@ -156,6 +157,12 @@ export default function PortalPage() {
                     <div className="text-xs text-gray-500">Conv. Rate</div>
                   </div>
                 </div>
+
+                {event.is_expired && event.is_active && (
+                  <p className="text-xs text-amber-700 bg-amber-50 rounded-lg p-2">
+                    This event&apos;s end time has passed, so it has stopped sending knocks.
+                  </p>
+                )}
 
                 {event.is_active && (
                   <Button variant="danger" label="Deactivate" size="sm" onClick={() => handleDeactivate(event.id)} />

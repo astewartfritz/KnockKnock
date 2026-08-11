@@ -1,11 +1,11 @@
 "use client";
 import React, { useState, useCallback } from "react";
 import Link from "next/link";
-import { KnockCard, MapView, SerendipitySlider, EmptyState, LoadingSpinner, updateSlider } from "@knock/shared";
+import { KnockCard, MapView, SerendipitySlider, EmptyState, LoadingSpinner } from "@knock/shared";
 import type { ScoredKnock } from "@knock/shared";
 import { BottomNav } from "../../components/BottomNav";
 import { useLiveKnocks } from "../../lib/useLiveKnocks";
-import { getUserId, isSignedIn } from "../../lib/session";
+import { useSerendipity } from "../../lib/useSerendipity";
 
 const DEMO_KNOCKS: ScoredKnock[] = [
   { event_id: "1", event_name: "Joe's Pizza", category: "food", distance_miles: 0.3, score: 0.92, precision: 0.88, explain: "People like you in your area love Joe's Pizza" },
@@ -17,24 +17,13 @@ const DEMO_KNOCKS: ScoredKnock[] = [
 ];
 
 export default function FeedPage() {
-  const { knocks, loading, error, signedIn, react } = useLiveKnocks();
+  const { knocks, loading, error, signedIn, refresh, react } = useLiveKnocks();
   const [demoKnocks, setDemoKnocks] = useState<ScoredKnock[]>(DEMO_KNOCKS);
-  const [slider, setSlider] = useState(0.3);
+  // Re-evaluate against the new setting once the change is saved.
+  const { value: slider, change: handleSliderChange, saving } = useSerendipity(refresh);
   const [view, setView] = useState<"feed" | "map">("feed");
 
   const displayKnocks = signedIn ? knocks : demoKnocks;
-
-  const handleSliderChange = useCallback(async (value: number) => {
-    setSlider(value);
-    const userId = getUserId();
-    if (userId) {
-      try {
-        await updateSlider(userId, value);
-      } catch {
-        // non-fatal — slider still updates locally
-      }
-    }
-  }, []);
 
   const handleSave = useCallback((eventId: string) => {
     if (signedIn) {
@@ -111,7 +100,7 @@ export default function FeedPage() {
       {view === "feed" ? (
         <div className="space-y-3">
           <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">
-            Live Knocks ({displayKnocks.length})
+            Live Knocks ({displayKnocks.length}){saving && " · updating"}
           </h2>
           {signedIn && loading ? (
             <LoadingSpinner label="Finding knocks near you..." />

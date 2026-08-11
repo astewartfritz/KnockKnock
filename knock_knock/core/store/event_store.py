@@ -98,16 +98,36 @@ class EventStore:
         ).fetchone()
         return self._row_to_event(row) if row else None
 
-    def list_active(self, category: str = "", limit: int = 100) -> list[Event]:
+    def list_active(
+        self, category: str = "", limit: int = 100, include_expired: bool = False
+    ) -> list[Event]:
+        """
+        Events eligible to be knocked on or discovered.
+
+        Expiry is evaluated in Python rather than SQL because time_end is a
+        free-form ISO string that may carry any offset, which a lexicographic
+        comparison would get wrong. The limit is therefore applied after
+        filtering, so a page of results is never short because expired events
+        used up its slots.
+        """
         query = "SELECT * FROM events WHERE is_active = 1"
-        params = []
+        params: list = []
         if category:
             query += " AND category = ?"
             params.append(category)
-        query += " ORDER BY created_at DESC LIMIT ?"
-        params.append(limit)
+        query += " ORDER BY created_at DESC"
+
         rows = self._conn.execute(query, params).fetchall()
-        return [self._row_to_event(r) for r in rows]
+        events = (self._row_to_event(r) for r in rows)
+        if not include_expired:
+            events = (e for e in events if not e.is_expired())
+
+        results = []
+        for event in events:
+            results.append(event)
+            if len(results) >= limit:
+                break
+        return results
 
     def list_by_owner(self, owner_id: str) -> list[Event]:
         rows = self._conn.execute(
@@ -128,10 +148,18 @@ class EventStore:
             params.append(category)
         sql += " AND price_tier <= ?"
         params.append(price_max)
-        sql += " ORDER BY created_at DESC LIMIT ?"
-        params.append(limit)
+        sql += " ORDER BY created_at DESC"
         rows = self._conn.execute(sql, params).fetchall()
-        return [self._row_to_event(r) for r in rows]
+
+        results = []
+        for row in rows:
+            event = self._row_to_event(row)
+            if event.is_expired():
+                continue
+            results.append(event)
+            if len(results) >= limit:
+                break
+        return results
 
     def increment_knock(self, event_id: str):
         self._conn.execute(

@@ -21,6 +21,22 @@ class EventCategory(Enum):
     OTHER = "other"
 
 
+def _parse_iso(value: str) -> Optional[datetime]:
+    """
+    Parse an ISO 8601 timestamp, tolerating a trailing 'Z' and a missing
+    timezone. Naive values are read as UTC so comparisons never raise.
+    """
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 @dataclass
 class GeoFence:
     """Polygon defined by lat/lng points (closed ring)."""
@@ -102,6 +118,25 @@ class Event:
             return 0.0
         return self.conversion_count / self.knock_count
 
+    def is_expired(self, now: Optional[datetime] = None) -> bool:
+        """
+        Whether this event has finished and should stop firing knocks.
+
+        A recurring event never expires on its end time — that timestamp
+        describes one occurrence, not the series. An event with no end time is
+        open-ended. Anything unparseable is treated as still running, since a
+        malformed date should not silently retire an owner's event.
+        """
+        if not self.time_end:
+            return False
+        if self.repeat and self.repeat not in ("none", "once"):
+            return False
+
+        end = _parse_iso(self.time_end)
+        if end is None:
+            return False
+        return end < (now or datetime.now(timezone.utc))
+
     def to_dict(self) -> dict:
         return {
             "id": self.id,
@@ -123,6 +158,7 @@ class Event:
             "knock_count": self.knock_count,
             "conversion_count": self.conversion_count,
             "is_active": self.is_active,
+            "is_expired": self.is_expired(),
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }

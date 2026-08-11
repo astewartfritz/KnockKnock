@@ -202,6 +202,9 @@ def create_app(data_dir: str = "data") -> FastAPI:
             "version": "0.2.0",
             "users": user_store.count(),
             "tracts": tract_store.tract_count(),
+            # Zero here means every signup silently skips census enrichment,
+            # however many tracts have been imported.
+            "mapped_zips": user_store.mapped_zip_count(),
             "events": len(event_store.list_active()),
             "clusters": len(clusters),
             "avg_confidence": round(total_confidence, 3),
@@ -230,13 +233,53 @@ def create_app(data_dir: str = "data") -> FastAPI:
             raise HTTPException(status_code=500, detail=str(e))
 
     @app.post("/api/admin/import-census", dependencies=[Depends(require_admin)])
-    async def import_census(state_fips: str = "06"):
-        from knock_knock.ingest import import_state_tracts
+    async def import_census(state_fips: str = "06", crosswalk: str = ""):
+        """
+        Import ACS tracts, and optionally the ZIP-to-tract crosswalk.
+
+        Importing tracts alone leaves enrichment inert, because signup starts
+        from a ZIP and nothing in the tract data says which ZIPs it covers.
+        The response reports how many ZIPs actually resolve afterwards so that
+        gap is visible rather than silent.
+        """
+        from knock_knock.ingest import import_state_tracts, load_crosswalk, CrosswalkError
         try:
             count = import_state_tracts(tract_store, state_fips)
-            return {"tracts_imported": count, "state": state_fips}
         except Exception as e:
             raise HTTPException(status_code=500, detail=str(e))
+
+        result = {
+            "tracts_imported": count,
+            "state": state_fips,
+            "mapped_zips": user_store.mapped_zip_count(),
+        }
+
+        if crosswalk:
+            try:
+                result["crosswalk"] = load_crosswalk(user_store, crosswalk, tract_store)
+                result["mapped_zips"] = result["crosswalk"]["zips_mapped"]
+            except CrosswalkError as e:
+                raise HTTPException(status_code=400, detail=str(e))
+            except Exception as e:
+                raise HTTPException(status_code=502, detail=f"Crosswalk load failed: {e}")
+
+        if not result["mapped_zips"]:
+            result["warning"] = (
+                "No ZIP maps to a tract, so signups will not be enriched. Supply a "
+                "HUD USPS ZIP-to-tract crosswalk via the 'crosswalk' parameter."
+            )
+        return result
+
+    @app.post("/api/admin/import-crosswalk", dependencies=[Depends(require_admin)])
+    async def import_crosswalk(source: str):
+        """Load a ZIP-to-tract crosswalk from a local path or URL."""
+        from knock_knock.ingest import load_crosswalk, CrosswalkError
+        try:
+            return load_crosswalk(user_store, source, tract_store)
+        except CrosswalkError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Crosswalk load failed: {e}")
 
     @app.post("/api/admin/sweep", dependencies=[Depends(require_admin)])
     async def sweep(within_hours: int = 24):
