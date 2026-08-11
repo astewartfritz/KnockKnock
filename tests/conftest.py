@@ -17,8 +17,29 @@ def client():
             yield c
 
 
+ALL_DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
+
+
+def make_always_reachable(client, user_id: str, headers: dict):
+    """
+    Widen a user's schedule to the whole day.
+
+    The proactive location-update path honours quiet hours, so a test that
+    relies on the default 10:00-22:00 window only passes when the suite
+    happens to run inside it. Tests that care about knock dispatch set the
+    schedule explicitly; tests that care about the schedule itself assert on
+    it directly.
+    """
+    resp = client.patch(
+        f"/api/signup/profile/{user_id}/preferences",
+        json={"active_hours_start": 0, "active_hours_end": 23, "active_days": ALL_DAYS},
+        headers=headers,
+    )
+    assert resp.status_code == 200, resp.text
 
 
 @pytest.fixture

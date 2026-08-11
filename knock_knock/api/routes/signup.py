@@ -19,12 +19,25 @@ router = APIRouter(prefix="/api/signup", tags=["signup"])
 # Shared stores (set by server.py)
 _user_store: UserStore | None = None
 _tract_store: TractStore | None = None
+_matcher = None
 
 
-def init_stores(user_store: UserStore, tract_store: TractStore):
-    global _user_store, _tract_store
+def init_stores(user_store: UserStore, tract_store: TractStore, matcher=None):
+    global _user_store, _tract_store, _matcher
     _user_store = user_store
     _tract_store = tract_store
+    _matcher = matcher
+
+
+def _membership_changed():
+    """
+    Cluster membership depends on user demographics, so a signup or a
+    preference edit makes the cached clusters stale. Marking them dirty means
+    a new signup is placed in a cluster on their very next request instead of
+    waiting for a restart or an admin rebuild.
+    """
+    if _matcher:
+        _matcher.invalidate()
 
 
 class Tier1Request(BaseModel):
@@ -113,6 +126,7 @@ async def signup_tier1(body: Tier1Request):
     )
 
     _user_store.save(user)
+    _membership_changed()
     return {
         "user_id": user.id,
         "token": sign_token(user.id, KIND_USER),
@@ -158,6 +172,7 @@ async def signup_tier2(body: Tier2Request):
     )
 
     _user_store.save(user)
+    _membership_changed()
     return {
         "user_id": user.id,
         "token": sign_token(user.id, KIND_USER),
@@ -235,6 +250,7 @@ async def signup_tier3(body: Tier3Request):
     )
 
     _user_store.save(user)
+    _membership_changed()
     return {
         "user_id": user.id,
         "token": sign_token(user.id, KIND_USER),
@@ -286,6 +302,7 @@ async def update_preferences(
             setattr(user.preferences, key, value)
     user.updated_at = datetime.now(timezone.utc).isoformat()
     _user_store.save(user)
+    _membership_changed()
     return {"user_id": user.id, "updated": list(preferences.keys())}
 
 

@@ -53,7 +53,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
     knock_store = KnockStore(db_path=db_path)
     push_store = PushStore(db_path=db_path)
 
-    matcher = ClusterMatcher(user_store, tract_store)
+    matcher = ClusterMatcher(user_store, tract_store, knock_store)
     deliverer = KnockDeliverer(knock_store)
     location_engine = LocationEngine(knock_store)
     scheduler = KnockScheduler(location_engine)
@@ -85,7 +85,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
     except Exception as e:
         logger.warning(f"Cluster build deferred: {e}")
 
-    signup.init_stores(user_store, tract_store)
+    signup.init_stores(user_store, tract_store, matcher)
     events.init_store(event_store)
     knocks.init(user_store, event_store, matcher, deliverer, location_engine, scheduler, trainer)
     push.init(push_store, notifier)
@@ -205,6 +205,20 @@ def create_app(data_dir: str = "data") -> FastAPI:
             "events": len(event_store.list_active()),
             "clusters": len(clusters),
             "avg_confidence": round(total_confidence, 3),
+        }
+
+    @app.get("/api/admin/clusters", dependencies=[Depends(require_admin)])
+    async def list_clusters():
+        """
+        Inspect what each cluster currently is and what it has learned.
+
+        Cluster state is derived from the user table and the knock log, so
+        this is a read of that computation rather than of stored counters.
+        """
+        clusters = matcher.all_clusters()
+        return {
+            "clusters": [c.to_dict() for c in clusters],
+            "count": len(clusters),
         }
 
     @app.post("/api/admin/rebuild-clusters", dependencies=[Depends(require_admin)])

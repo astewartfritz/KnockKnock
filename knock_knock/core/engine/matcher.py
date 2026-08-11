@@ -1,36 +1,66 @@
 from __future__ import annotations
 
+import hashlib
 import math
 from typing import Optional
 
 from knock_knock.core.model import UserProfile, DemographicCluster
-from knock_knock.core.store import UserStore, TractStore
+from knock_knock.core.store import UserStore, TractStore, KnockStore
+
+# How strongly accumulated feedback moves a category's weight, and how far it
+# is allowed to move. Without a bound, one enthusiastic cluster could drive a
+# single category's weight arbitrarily high and crowd out everything else.
+CATEGORY_LEARNING_RATE = 0.05
+CATEGORY_LEARNING_CLAMP = 0.4
 
 
 class ClusterMatcher:
     """
     Assigns users to demographic clusters and finds adjacent clusters
     for serendipity recommendations.
+
+    Clusters are a derived view, not stored state: membership comes from the
+    user table and learned behaviour from the knock log. Both survive a
+    restart because neither is held only in memory — the in-process dict is
+    a cache, rebuilt whenever the underlying data changes.
     """
 
-    def __init__(self, user_store: UserStore, tract_store: TractStore):
+    def __init__(
+        self,
+        user_store: UserStore,
+        tract_store: TractStore,
+        knock_store: KnockStore | None = None,
+    ):
         self._user_store = user_store
         self._tract_store = tract_store
+        self._knock_store = knock_store
         self._clusters: dict[str, DemographicCluster] = {}
+        self._dirty = True
+
+    def invalidate(self):
+        """Mark the cache stale; the next read rebuilds it."""
+        self._dirty = True
+
+    def _ensure_fresh(self):
+        if self._dirty:
+            self.build_clusters_from_data()
 
     def register_cluster(self, cluster: DemographicCluster):
         self._clusters[cluster.id] = cluster
 
     def get_cluster(self, cluster_id: str) -> Optional[DemographicCluster]:
+        self._ensure_fresh()
         return self._clusters.get(cluster_id)
 
     def all_clusters(self) -> list[DemographicCluster]:
+        self._ensure_fresh()
         return list(self._clusters.values())
 
     def match_user(self, user: UserProfile) -> Optional[DemographicCluster]:
         """
         Find the best cluster for a user based on demographic fingerprint.
         """
+        self._ensure_fresh()
         best: Optional[DemographicCluster] = None
         best_score = 0.0
 
@@ -47,6 +77,7 @@ class ClusterMatcher:
         Find the most similar clusters that the user is NOT in.
         Used for serendipity recommendations.
         """
+        self._ensure_fresh()
         user_cluster = self.match_user(user)
         scored: list[tuple[float, DemographicCluster]] = []
 
@@ -96,6 +127,22 @@ class ClusterMatcher:
     MIN_CLUSTER_MEMBERS = 3
 
     @staticmethod
+    def cluster_id_for(age_bracket: str, income_band: int) -> str:
+        """
+        A stable, opaque id derived from the grouping key.
+
+        Previously each rebuild minted a fresh uuid4, so the cluster_id
+        already written onto every stored knock pointed at nothing after a
+        restart — the learning was unreachable even once it was persisted.
+        Hashing the key keeps the id stable across rebuilds (so history
+        reattaches, including for a cluster that fell below the member
+        minimum and later recovered) without spelling out someone's age
+        bracket and income band wherever the id surfaces.
+        """
+        digest = hashlib.sha256(f"{age_bracket}|{income_band}".encode())
+        return digest.hexdigest()[:8]
+
+    @staticmethod
     def income_band(income_tier: int) -> int:
         """
         Collapse the 1-5 income tier into 3 bands.
@@ -126,12 +173,21 @@ class ClusterMatcher:
             key = f"{user.age_bracket}|{self.income_band(user.income_tier)}"
             groups.setdefault(key, []).append(user)
 
+        # What every cluster has learned, read back out of the knock log.
+        totals = self._knock_store.cluster_totals() if self._knock_store else {}
+        signals = self._knock_store.cluster_category_signal() if self._knock_store else {}
+
+        self._clusters = {}
         clusters = []
         for key, members in groups.items():
             if len(members) < self.MIN_CLUSTER_MEMBERS:
-                continue  # too small to be a trustworthy consensus signal
+                # Too small to be a trustworthy consensus signal. Its history
+                # is not lost — the knocks keep the cluster's stable id, so if
+                # the group grows back it returns with its memory intact.
+                continue
 
-            age_bracket, _band = key.split("|")
+            age_bracket, band = key.split("|")
+            cluster_id = self.cluster_id_for(age_bracket, int(band))
             income_tier = round(sum(m.income_tier for m in members) / len(members))
             # Modal family status among members — descriptive only, since it is
             # deliberately not part of the grouping key.
@@ -156,12 +212,29 @@ class ClusterMatcher:
                 k: v / total for k, v in cat_scores.items()
             }
 
+            # Fold in what this cluster actually learned from feedback. The
+            # nudge is bounded so sustained enthusiasm for one category cannot
+            # crowd out the rest of the distribution.
+            for category, signal in signals.get(cluster_id, {}).items():
+                nudge = max(
+                    -CATEGORY_LEARNING_CLAMP,
+                    min(CATEGORY_LEARNING_CLAMP, CATEGORY_LEARNING_RATE * signal),
+                )
+                preferred_categories[category] = max(
+                    0.0, preferred_categories.get(category, 0.0) + nudge
+                )
+
             # Average behavioral signals
             price_avg = sum(m.preferences.price_tier for m in members) / len(members)
             adventure_avg = sum(m.preferences.adventure_level for m in members) / len(members)
             slider_avg = sum(m.serendipity_slider for m in members) / len(members)
 
+            learned = totals.get(cluster_id, {})
+            knock_count = learned.get("knock_count", 0)
+            conversion_count = learned.get("conversion_count", 0)
+
             cluster = DemographicCluster(
+                id=cluster_id,
                 name=f"{age_bracket} / Tier {income_tier} / {family_status}",
                 tract_ids=tract_ids,
                 age_bracket=age_bracket,
@@ -172,6 +245,9 @@ class ClusterMatcher:
                 adventure_level_avg=round(adventure_avg, 1),
                 serendipity_tolerance_avg=round(slider_avg, 2),
                 user_count=len(members),
+                knock_count=knock_count,
+                conversion_count=conversion_count,
+                conversion_rate=(conversion_count / knock_count) if knock_count else 0.0,
             )
             # Without this every cluster reported confidence 0.0, so the
             # avg_confidence in /api/health was always zero.
@@ -181,6 +257,7 @@ class ClusterMatcher:
             self.register_cluster(cluster)
             clusters.append(cluster)
 
+        self._dirty = False
         return clusters
 
     def _similarity(self, user: UserProfile, cluster: DemographicCluster) -> float:

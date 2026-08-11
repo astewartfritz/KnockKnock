@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth
+from conftest import GEO_FENCE, auth, make_always_reachable
 from knock_knock.api.server import create_app
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.core.model import UserProfile, UserPreferences
@@ -63,7 +63,8 @@ def test_cooldown_suppresses_repeat_knock(client, user, owner):
     event_id = client.post("/api/events/create", json={
         "name": "Cooldown Cafe", "geo_fence_points": GEO_FENCE,
     }, headers=owner_headers).json()["event_id"]
-    _user_id, headers = user
+    user_id, headers = user
+    make_always_reachable(client, user_id, headers)
 
     first = client.post(
         "/api/location/update", json={"lat": 34.052, "lng": -118.245}, headers=headers,

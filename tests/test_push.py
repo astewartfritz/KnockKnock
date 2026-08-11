@@ -13,7 +13,7 @@ import base64
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth
+from conftest import GEO_FENCE, auth, make_always_reachable
 from knock_knock.api.server import create_app
 from knock_knock.core.store import PushStore
 from knock_knock.delivery import PushNotifier, webpush
@@ -241,6 +241,7 @@ def test_sweep_pushes_to_subscribed_users_with_a_recent_location(tmp_path, monke
             "email": "sweep@knock.test", "zip_code": "90210",
         }).json()
         headers = auth(signup["token"])
+        make_always_reachable(c, signup["user_id"], headers)
         c.post("/api/push/subscribe", json=SUBSCRIPTION, headers=headers)
 
         # Record a position, then clear cooldowns so the sweep can re-knock.

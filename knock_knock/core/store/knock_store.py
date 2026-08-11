@@ -112,6 +112,56 @@ class KnockStore:
     def count(self) -> int:
         return self._conn.execute("SELECT COUNT(*) FROM knocks").fetchone()[0]
 
+    # ── Derived cluster learning ──
+    #
+    # Every knock already records the cluster it was scored for, the feedback
+    # the user gave, and that signal's value. That makes the knocks table the
+    # durable record of what each cluster has learned, so cluster statistics
+    # are aggregated from it on demand rather than kept as mutable counters
+    # that a restart would discard.
+
+    def cluster_totals(self) -> dict[str, dict[str, int]]:
+        """Knock and conversion counts per cluster."""
+        rows = self._conn.execute("""
+            SELECT cluster_id,
+                   COUNT(*) AS knocks,
+                   SUM(CASE WHEN feedback = 'went_liked' THEN 1 ELSE 0 END) AS conversions
+            FROM knocks
+            WHERE cluster_id IS NOT NULL AND cluster_id != ''
+            GROUP BY cluster_id
+        """).fetchall()
+        return {
+            r["cluster_id"]: {
+                "knock_count": r["knocks"],
+                "conversion_count": r["conversions"] or 0,
+            }
+            for r in rows
+        }
+
+    def cluster_category_signal(self) -> dict[str, dict[str, float]]:
+        """
+        Net feedback per (cluster, event category).
+
+        Summing feedback_value means a cluster learns from rejection as well
+        as approval — the old in-place version only ever nudged categories
+        upward on a 'went_liked'.
+        """
+        rows = self._conn.execute("""
+            SELECT k.cluster_id AS cluster_id,
+                   e.category AS category,
+                   SUM(k.feedback_value) AS signal
+            FROM knocks k
+            JOIN events e ON e.id = k.event_id
+            WHERE k.cluster_id IS NOT NULL AND k.cluster_id != ''
+              AND k.feedback IS NOT NULL
+            GROUP BY k.cluster_id, e.category
+        """).fetchall()
+
+        signal: dict[str, dict[str, float]] = {}
+        for row in rows:
+            signal.setdefault(row["cluster_id"], {})[row["category"]] = row["signal"] or 0.0
+        return signal
+
     # ── Cooldowns ──
 
     def set_cooldown(self, user_id: str, event_id: str, hours: int = 168):

@@ -222,6 +222,7 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 | POST | `/api/admin/rebuild-clusters` | A | Rebuild demographic clusters |
 | POST | `/api/admin/import-census` | A | Import live ACS tracts (default: California) |
 | POST | `/api/admin/seed` | A | Seed demo users + events `{"user_count":5,"event_count":8}` |
+| GET | `/api/admin/clusters` | A | Inspect each cluster and what it has learned |
 | POST | `/api/admin/sweep` | A | Evaluate recently-seen subscribed users and push their knocks |
 
 ## How the Consensus Engine Works
@@ -237,6 +238,23 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
    The serendipity slider dials between that precision score and novelty.
 4. **Feedback** — saves, dismissals, and attendance train both the user's own
    preferences and their cluster's category weights.
+
+### Clusters are derived, not stored
+
+A cluster is a view over two tables that are already on disk — membership from
+`users`, learned behaviour from `knocks` — so there is no separate cluster
+state to fall out of sync or be lost. Every knock records the cluster it was
+scored for along with the feedback it received, which makes the knock log the
+durable record of what each cluster knows.
+
+Each cluster's id is a hash of its grouping key (age bracket + income band),
+so it stays stable across rebuilds: history reattaches to the right cluster,
+and a group that drops below the three-member minimum goes dormant rather than
+losing what it learned — if it grows back, it returns with its memory. The
+in-process dict is only a cache, marked stale when someone signs up, edits
+their preferences, or rates a knock, and recomputed on the next read. That
+also means a new signup is placed in a cluster immediately instead of waiting
+for a restart.
 
 ## Shared UI Components (`@knock/shared`)
 
