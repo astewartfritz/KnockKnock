@@ -29,7 +29,9 @@ function VerifyInner() {
       .then((result) => {
         setUserId(result.user_id);
         setState("done");
-        router.replace("/feed");
+        const next = sessionStorage.getItem("knock_after_login");
+        sessionStorage.removeItem("knock_after_login");
+        router.replace(next || "/feed");
       })
       .catch((err: any) => {
         setError(err.detail || err.message || "That link didn't work.");

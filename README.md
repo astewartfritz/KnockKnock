@@ -159,6 +159,21 @@ A few properties are deliberate:
 | `KNOCK_MAIL_FROM` | From address on outbound mail. |
 | `KNOCK_APP_URL` | Base URL that sign-in links point at (default `http://localhost:3000`). |
 
+### Business names
+
+A business name belongs to the account that claims it. Claiming requires a
+signed-in account with a **verified** email — proving you can read an inbox is
+what makes the name yours — and a name already held by someone else is refused.
+Before this, claiming minted a token for any string anyone typed, so names were
+squatter-takes-all.
+
+An owner token carries the nonce of the claim it was issued under, so releasing
+or reassigning a name invalidates outstanding tokens immediately rather than
+leaving access alive until they expire. `POST /api/admin/owners/release` and
+`/reassign` are the escape hatch for a name taken in error or in dispute —
+there is no way to prove ownership of a name retroactively, so somebody has to
+be able to undo a claim.
+
 ### Tokens
 
 Signup, sign-in and owner-claim return a signed bearer token. Send it as
@@ -239,7 +254,8 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 ### Events (`/api/events`)
 | Method | Path | Auth | Description |
 |--------|------|------|-------------|
-| POST | `/claim` | — | Claim an owner ID → owner token |
+| POST | `/claim` | U | Claim a business name (verified account) → owner token |
+| GET | `/owned` | U | Business names this account holds |
 | POST | `/create` | O | Create event with geo-fence polygon |
 | GET | `/list` | — | Public discovery listing of active events |
 | GET | `/mine` | O | Your own events, incl. inactive, with conversion stats |
@@ -268,6 +284,9 @@ Auth column: — public · **U** user token · **O** owner token · **A** admin 
 | POST | `/api/admin/import-crosswalk` | A | Load a ZIP-to-tract crosswalk from a path or URL |
 | POST | `/api/admin/seed` | A | Seed demo users + events `{"user_count":5,"event_count":8}` |
 | GET | `/api/admin/clusters` | A | Inspect each cluster and what it has learned |
+| GET | `/api/admin/owners` | A | List every claimed business name |
+| POST | `/api/admin/owners/release` | A | Free a business name, revoking its tokens |
+| POST | `/api/admin/owners/reassign` | A | Move a business name to another account |
 | POST | `/api/admin/sweep` | A | Evaluate recently-seen subscribed users and push their knocks |
 
 ## How the Consensus Engine Works

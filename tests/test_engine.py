@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth, make_always_reachable
+from conftest import claim_owner, GEO_FENCE, auth, make_always_reachable
 from knock_knock.api.server import create_app
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.core.model import UserProfile, UserPreferences
@@ -27,10 +27,10 @@ def test_knocks_and_cooldowns_survive_restart(tmp_path):
     knock history, all feedback, and the 7-day anti-spam window.
     """
     with _seeded_client(tmp_path) as c:
-        owner = c.post("/api/events/claim", json={"owner_id": "persist-biz"}).json()
+        _owner_id, owner_headers = claim_owner(c, "persist-biz", "persist-owner@knock.test")
         event_id = c.post("/api/events/create", json={
             "name": "Persisted Cafe", "geo_fence_points": GEO_FENCE,
-        }, headers=auth(owner["token"])).json()["event_id"]
+        }, headers=owner_headers).json()["event_id"]
 
         signup = c.post("/api/signup/tier1", json={
             "email": "persist@knock.test", "zip_code": "90210",

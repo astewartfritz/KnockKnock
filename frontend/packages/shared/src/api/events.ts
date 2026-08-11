@@ -14,14 +14,28 @@ interface EventListResult {
 interface ClaimOwnerResult {
   owner_id: string;
   token: string;
+  claimed_at: number | null;
 }
 
-/** Claim an owner identity and persist the token that scopes owner writes. */
+/**
+ * Claim a business name and persist the token that scopes owner writes.
+ * Requires a signed-in, email-verified account — a name belongs to whoever
+ * proved an address first, not whoever typed it first.
+ */
 export function claimOwner(ownerId: string) {
-  return apiPost<ClaimOwnerResult>("/api/events/claim", { owner_id: ownerId }).then((result) => {
+  return apiPost<ClaimOwnerResult>(
+    "/api/events/claim", { owner_id: ownerId }, "user"
+  ).then((result) => {
     setToken("owner", result.token);
     return result;
   });
+}
+
+/** Business names the signed-in account already holds. */
+export function listOwnedNames() {
+  return apiGet<{ owners: Array<{ owner_id: string; claimed_at: number }>; count: number }>(
+    "/api/events/owned", undefined, "user"
+  );
 }
 
 export function createEvent(params: {

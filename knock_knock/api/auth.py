@@ -57,8 +57,16 @@ def sign_token(subject: str, kind: str = KIND_USER, issued_at: int | None = None
     return f"{payload}.{_b64(sig)}"
 
 
-def verify_token(token: str, expected_kind: str = KIND_USER) -> str | None:
-    """Return the subject if the token is valid, unexpired, and of the expected kind."""
+def verify_token_details(
+    token: str, expected_kind: str = KIND_USER
+) -> tuple[str, int] | None:
+    """
+    Return (subject, issued_at) if the token is valid, unexpired, and of the
+    expected kind.
+
+    The issue time is exposed so a caller can reject tokens minted before some
+    later event — releasing or reassigning a business name, for instance.
+    """
     if not token:
         return None
     parts = token.split(".")
@@ -81,7 +89,13 @@ def verify_token(token: str, expected_kind: str = KIND_USER) -> str | None:
     if time.time() - issued > TOKEN_TTL_SECONDS:
         return None
 
-    return subject
+    return (subject, issued)
+
+
+def verify_token(token: str, expected_kind: str = KIND_USER) -> str | None:
+    """Return the subject if the token is valid, unexpired, and of the expected kind."""
+    details = verify_token_details(token, expected_kind)
+    return details[0] if details else None
 
 
 def _bearer(authorization: str | None) -> str:
@@ -98,8 +112,24 @@ async def require_user(authorization: str | None = Header(default=None)) -> str:
     return subject
 
 
+async def require_owner_token(
+    authorization: str | None = Header(default=None)
+) -> tuple[str, int]:
+    """Resolve (owner_id, issued_at) from an owner token, or reject."""
+    details = verify_token_details(_bearer(authorization), KIND_OWNER)
+    if not details:
+        raise HTTPException(status_code=401, detail="Invalid or expired owner token")
+    return details
+
+
 async def require_owner(authorization: str | None = Header(default=None)) -> str:
-    """FastAPI dependency: resolve the authenticated owner_id or reject."""
+    """
+    FastAPI dependency: resolve the authenticated owner_id or reject.
+
+    Signature only. Routes that mutate an owner's events use the registry-aware
+    dependency in the events router, which additionally checks that the name is
+    still held by the account the token was issued to.
+    """
     subject = verify_token(_bearer(authorization), KIND_OWNER)
     if not subject:
         raise HTTPException(status_code=401, detail="Invalid or expired owner token")

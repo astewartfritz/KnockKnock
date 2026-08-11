@@ -13,7 +13,7 @@ import base64
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth, make_always_reachable
+from conftest import claim_owner, GEO_FENCE, auth, make_always_reachable
 from knock_knock.api.server import create_app
 from knock_knock.core.store import PushStore
 from knock_knock.delivery import PushNotifier, webpush
@@ -232,10 +232,10 @@ def test_sweep_pushes_to_subscribed_users_with_a_recent_location(tmp_path, monke
     monkeypatch.setattr(webpush, "send_push", fake_send)
 
     with TestClient(create_app(data_dir=str(tmp_path))) as c:
-        owner = c.post("/api/events/claim", json={"owner_id": "sweep-biz"}).json()
+        _owner_id, owner_headers = claim_owner(c, "sweep-biz", "sweep-owner@knock.test")
         c.post("/api/events/create", json={
             "name": "Sweep Cafe", "category": "food", "geo_fence_points": GEO_FENCE,
-        }, headers=auth(owner["token"]))
+        }, headers=owner_headers)
 
         signup = c.post("/api/signup/tier1", json={
             "email": "sweep@knock.test", "zip_code": "90210",

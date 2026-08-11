@@ -1,9 +1,10 @@
 "use client";
 import React, { useState, useEffect, useCallback } from "react";
 import Link from "next/link";
-import { Button, Badge, LoadingSpinner, EmptyState, claimOwner, listMyEvents, deactivateEvent } from "@knock/shared";
+import { Button, Badge, LoadingSpinner, EmptyState, claimOwner, listMyEvents, deactivateEvent, getMe } from "@knock/shared";
 import type { KnockEvent } from "@knock/shared";
 import { getOwnerId, setOwnerId, clearOwnerId, isOwner } from "../../lib/ownerSession";
+import { isSignedIn } from "../../lib/session";
 
 export default function PortalPage() {
   const [ownerId, setOwnerIdState] = useState<string | null>(null);
@@ -11,10 +12,23 @@ export default function PortalPage() {
   const [events, setEvents] = useState<KnockEvent[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  // A business name now belongs to a verified account, so the portal has to
+  // know who is asking before it can let them claim one.
+  const [account, setAccount] = useState<{ email: string; verified: boolean } | null>(null);
+  const [checkingAccount, setCheckingAccount] = useState(true);
 
   useEffect(() => {
     // Only treat the stored id as claimed if we also hold its owner token.
     if (isOwner()) setOwnerIdState(getOwnerId());
+
+    if (!isSignedIn()) {
+      setCheckingAccount(false);
+      return;
+    }
+    getMe()
+      .then((me) => setAccount({ email: me.email, verified: me.email_verified }))
+      .catch(() => setAccount(null))
+      .finally(() => setCheckingAccount(false));
   }, []);
 
   const loadEvents = useCallback(() => {
@@ -63,20 +77,73 @@ export default function PortalPage() {
   };
 
   if (!ownerId) {
+    if (checkingAccount) {
+      return <LoadingSpinner label="Checking your account..." />;
+    }
+
+    const intro = (
+      <div className="text-center space-y-2">
+        <div className="text-4xl">🏪</div>
+        <h1 className="text-2xl font-bold text-gray-900">Knock Knock for Business</h1>
+        <p className="text-gray-600">
+          Create events, draw a geo-fence, and knock on the right doors.
+        </p>
+      </div>
+    );
+
+    const back = (
+      <Link href="/" className="block text-center text-sm text-gray-500 hover:text-gray-700">
+        ← Back to Knock Knock
+      </Link>
+    );
+
+    if (!account) {
+      return (
+        <div className="space-y-6 pb-8">
+          {intro}
+          <div className="bg-white border border-gray-200 rounded-xl p-5 space-y-3 text-center">
+            <p className="text-sm text-gray-700">
+              Sign in first. A business name belongs to the account that claims it, so
+              nobody else can take yours.
+            </p>
+            <Link href="/login?next=/portal">
+              <Button variant="primary" label="Sign in to continue" size="lg" />
+            </Link>
+          </div>
+          {back}
+        </div>
+      );
+    }
+
+    if (!account.verified) {
+      return (
+        <div className="space-y-6 pb-8">
+          {intro}
+          <div className="bg-amber-50 border border-amber-200 rounded-xl p-5 space-y-3 text-center">
+            <p className="text-sm text-amber-900">
+              Confirm <span className="font-medium">{account.email}</span> before claiming a
+              business name — that email is what proves the name is yours.
+            </p>
+            <Link href="/login?next=/portal">
+              <Button variant="primary" label="Send me a confirmation link" />
+            </Link>
+          </div>
+          {back}
+        </div>
+      );
+    }
+
     return (
       <div className="space-y-6 pb-8">
-        <div className="text-center space-y-2">
-          <div className="text-4xl">🏪</div>
-          <h1 className="text-2xl font-bold text-gray-900">Knock Knock for Business</h1>
-          <p className="text-gray-600">
-            Create events, draw a geo-fence, and knock on the right doors.
-          </p>
-        </div>
+        {intro}
 
         <form onSubmit={handleClaim} className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-700 mb-1">Business / Owner ID</label>
+            <label className="block text-sm font-medium text-gray-700 mb-1" htmlFor="owner">
+              Business name
+            </label>
             <input
+              id="owner"
               type="text"
               value={ownerInput}
               onChange={(e) => setOwnerInput(e.target.value)}
@@ -85,15 +152,17 @@ export default function PortalPage() {
               className="w-full px-4 py-3 border border-gray-300 rounded-xl focus:ring-2 focus:ring-knock-500 focus:border-knock-500 outline-none"
             />
             <p className="text-xs text-gray-400 mt-1">
-              Pick any unique identifier — it scopes which events you manage. No account or password needed.
+              Claimed to {account.email}. Once you take a name it&apos;s yours — no one else
+              can manage its events.
             </p>
           </div>
-          <Button variant="primary" label="Continue" onClick={handleClaim as any} size="lg" />
+
+          {error && <div className="p-3 bg-red-50 text-red-700 rounded-xl text-sm">{error}</div>}
+
+          <Button variant="primary" label="Claim this name" onClick={handleClaim as any} size="lg" />
         </form>
 
-        <Link href="/" className="block text-center text-sm text-gray-500 hover:text-gray-700">
-          ← Back to Knock Knock
-        </Link>
+        {back}
       </div>
     );
   }

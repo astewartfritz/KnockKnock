@@ -11,7 +11,7 @@ import os
 import pytest
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth
+from conftest import claim_owner, GEO_FENCE, auth
 from knock_knock.api.auth import KIND_OWNER, KIND_USER, sign_token, verify_token
 from knock_knock.api.server import create_app
 
@@ -119,8 +119,8 @@ def test_owner_sees_only_their_own_events(client, owner):
         "name": "Mine", "geo_fence_points": GEO_FENCE,
     }, headers=headers)
 
-    other = client.post("/api/events/claim", json={"owner_id": "other-biz"}).json()
-    listing = client.get("/api/events/mine", headers=auth(other["token"])).json()
+    _other_id, other_headers = claim_owner(client, "other-biz", "other@knock.test")
+    listing = client.get("/api/events/mine", headers=other_headers).json()
     assert listing["count"] == 0
 
 
@@ -130,10 +130,8 @@ def test_cannot_deactivate_another_owners_event(client, owner):
         "name": "Not Yours", "geo_fence_points": GEO_FENCE,
     }, headers=headers).json()["event_id"]
 
-    other = client.post("/api/events/claim", json={"owner_id": "other-biz"}).json()
-    resp = client.post(
-        f"/api/events/{event_id}/deactivate", headers=auth(other["token"]),
-    )
+    _other_id, other_headers = claim_owner(client, "other-biz", "other2@knock.test")
+    resp = client.post(f"/api/events/{event_id}/deactivate", headers=other_headers)
     assert resp.status_code == 403
 
 

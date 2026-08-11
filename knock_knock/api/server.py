@@ -10,6 +10,7 @@ from knock_knock.api.auth import admin_is_open, require_admin, require_user
 
 from knock_knock.core.store import (
     UserStore, TractStore, EventStore, KnockStore, PushStore, LoginTokenStore,
+    OwnerStore,
 )
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.delivery.push import KnockDeliverer
@@ -55,6 +56,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
     knock_store = KnockStore(db_path=db_path)
     push_store = PushStore(db_path=db_path)
     login_store = LoginTokenStore(db_path=db_path)
+    owner_store = OwnerStore(db_path=db_path)
 
     matcher = ClusterMatcher(user_store, tract_store, knock_store)
     deliverer = KnockDeliverer(knock_store)
@@ -91,7 +93,7 @@ def create_app(data_dir: str = "data") -> FastAPI:
         logger.warning(f"Cluster build deferred: {e}")
 
     signup.init_stores(user_store, tract_store, matcher)
-    events.init_store(event_store)
+    events.init_store(event_store, owner_store, user_store)
     knocks.init(user_store, event_store, matcher, deliverer, location_engine, scheduler, trainer)
     push.init(push_store, notifier)
     auth_routes.init(user_store, login_store)
@@ -287,6 +289,34 @@ def create_app(data_dir: str = "data") -> FastAPI:
             raise HTTPException(status_code=400, detail=str(e))
         except Exception as e:
             raise HTTPException(status_code=502, detail=f"Crosswalk load failed: {e}")
+
+    @app.get("/api/admin/owners", dependencies=[Depends(require_admin)])
+    async def list_owner_claims():
+        rows = owner_store._conn.execute(
+            "SELECT * FROM event_owners ORDER BY created_at"
+        ).fetchall()
+        return {"owners": [dict(r) for r in rows], "count": owner_store.count()}
+
+    @app.post("/api/admin/owners/release", dependencies=[Depends(require_admin)])
+    async def release_owner(owner_id: str):
+        """
+        Free a business name.
+
+        The escape hatch for a name claimed in error or in dispute — there is
+        no way to prove ownership of a name retroactively, so someone has to be
+        able to undo a claim. Any token already issued for it stops working.
+        """
+        released = owner_store.release(owner_id)
+        if not released:
+            raise HTTPException(status_code=404, detail="That name is not claimed")
+        return {"owner_id": owner_id, "released": True}
+
+    @app.post("/api/admin/owners/reassign", dependencies=[Depends(require_admin)])
+    async def reassign_owner(owner_id: str, user_id: str):
+        """Hand a business name to a different account."""
+        if not user_store.get(user_id):
+            raise HTTPException(status_code=404, detail="No such account")
+        return owner_store.reassign(owner_id, user_id).to_dict()
 
     @app.post("/api/admin/sweep", dependencies=[Depends(require_admin)])
     async def sweep(within_hours: int = 24):

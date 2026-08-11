@@ -1,14 +1,17 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Button, requestSignInLink, getAuthStatus } from "@knock/shared";
 
-export default function LoginPage() {
+function LoginForm() {
   const [email, setEmail] = useState("");
   const [sent, setSent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [devNote, setDevNote] = useState("");
+  // Where to land after signing in — the portal sends people here mid-task.
+  const next = useSearchParams().get("next") || "";
 
   useEffect(() => {
     // When mail isn't configured the link is written to the server log, and
@@ -28,6 +31,7 @@ export default function LoginPage() {
     setError("");
     try {
       await requestSignInLink(email.trim());
+      if (next) sessionStorage.setItem("knock_after_login", next);
       setSent(true);
     } catch (err: any) {
       setError(err.detail || err.message || "Couldn't send a sign-in link");
@@ -108,5 +112,13 @@ export default function LoginPage() {
         </Link>
       </p>
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense fallback={null}>
+      <LoginForm />
+    </Suspense>
   );
 }

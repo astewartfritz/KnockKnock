@@ -10,7 +10,7 @@ history reattaches to the cluster it belongs to.
 
 from fastapi.testclient import TestClient
 
-from conftest import GEO_FENCE, auth, make_always_reachable
+from conftest import claim_owner, GEO_FENCE, auth, make_always_reachable
 from knock_knock.api.server import create_app
 from knock_knock.core.engine.matcher import ClusterMatcher
 from knock_knock.core.store import KnockStore, UserStore
@@ -52,10 +52,10 @@ def _clusters(client) -> list[dict]:
 def _seed_and_teach(c, email: str, signal: str = "went_liked"):
     """Seed users, dispatch a knock to a clustered user, and rate it."""
     c.post("/api/admin/seed", json={"user_count": 25, "event_count": 4})
-    owner = c.post("/api/events/claim", json={"owner_id": "memory-biz"}).json()
+    _owner_id, owner_headers = claim_owner(c, "memory-biz", "memory-owner@knock.test")
     event_id = c.post("/api/events/create", json={
         "name": "Memory Cafe", "category": "food", "geo_fence_points": GEO_FENCE,
-    }, headers=auth(owner["token"])).json()["event_id"]
+    }, headers=owner_headers).json()["event_id"]
 
     signup = c.post("/api/signup/tier2", json={
         "email": email, "zip_code": "90210",
@@ -106,10 +106,10 @@ def test_a_like_raises_the_category_weight(tmp_path):
     """The learned nudge is real, not just preserved."""
     with TestClient(create_app(data_dir=str(tmp_path))) as c:
         c.post("/api/admin/seed", json={"user_count": 25, "event_count": 4})
-        owner = c.post("/api/events/claim", json={"owner_id": "nudge-biz"}).json()
+        _owner_id, owner_headers = claim_owner(c, "nudge-biz", "nudge-owner@knock.test")
         event_id = c.post("/api/events/create", json={
             "name": "Nudge Cafe", "category": "food", "geo_fence_points": GEO_FENCE,
-        }, headers=auth(owner["token"])).json()["event_id"]
+        }, headers=owner_headers).json()["event_id"]
 
         signup = c.post("/api/signup/tier2", json={
             "email": "nudge@knock.test", "zip_code": "90210",
@@ -138,10 +138,10 @@ def test_a_rejection_lowers_the_category_weight(tmp_path):
     """
     with TestClient(create_app(data_dir=str(tmp_path))) as c:
         c.post("/api/admin/seed", json={"user_count": 25, "event_count": 4})
-        owner = c.post("/api/events/claim", json={"owner_id": "reject-biz"}).json()
+        _owner_id, owner_headers = claim_owner(c, "reject-biz", "reject-owner@knock.test")
         event_id = c.post("/api/events/create", json={
             "name": "Reject Cafe", "category": "food", "geo_fence_points": GEO_FENCE,
-        }, headers=auth(owner["token"])).json()["event_id"]
+        }, headers=owner_headers).json()["event_id"]
 
         signup = c.post("/api/signup/tier2", json={
             "email": "reject@knock.test", "zip_code": "90210",
